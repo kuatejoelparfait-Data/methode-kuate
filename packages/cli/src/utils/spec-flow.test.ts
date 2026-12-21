@@ -11,8 +11,9 @@ import {
   setPhaseOverride,
 } from '@methode-kuate/core'
 import type { AiConfig } from '@methode-kuate/core'
-import { runSpecPhase } from './spec-flow.js'
-import { specRunCommand } from '../commands/spec.js'
+import * as prompts from '@clack/prompts'
+import { runSpecPhase, clarifyAll } from './spec-flow.js'
+import { specRunCommand, specExportCommand } from '../commands/spec.js'
 
 const config: AiConfig = { provider: 'anthropic', model: 'claude-haiku-4-5-20251001', anthropicKey: 'sk-ant-test' }
 const messages = vi.hoisted(() => [] as string[])
@@ -390,5 +391,76 @@ describe('spec : propagation des changements amont', () => {
     expect(output()).toContain('fichiers déjà écrits')
     expect(output()).toContain('docs/backlog.md')
     expect(output()).not.toContain("rien n'a été écrit")
+  })
+
+  describe('terminal interactif', () => {
+    const tty = [process.stdin.isTTY, process.stdout.isTTY]
+    beforeEach(() => {
+      process.stdin.isTTY = true
+      process.stdout.isTTY = true
+      vi.mocked(prompts.text).mockResolvedValue('Node 20')
+      vi.mocked(prompts.select).mockResolvedValue('revise')
+    })
+    afterEach(() => { [process.stdin.isTTY, process.stdout.isTTY] = tty })
+
+    const ask = (rel: string) => fs.appendFile(abs(rel), '\n[NEEDS CLARIFICATION: quelle version ?]\n')
+
+    it('une réponse donnée pendant la phase ne la rend pas périmée', async () => {
+      await fs.outputFile(abs('.kuate/agents/business-analyst.md'), 'Tu es analyste.')
+      await ask(SPEC_PATHS.constitution)
+
+      const { gatePassed } = await runSpecPhase(cwd, 'K', config)
+
+      expect(await fs.readFile(abs(SPEC_PATHS.constitution), 'utf-8')).toContain('Node 20')
+      expect(gatePassed).toBe(true)
+      expect(await changedUpstream(cwd, 'K')).toEqual([])
+      expect((await statusOf('K')).status).toBe('done')
+      expect(output()).not.toContain('ont changé pendant la phase')
+      expect(process.exitCode).toBeFalsy()
+    })
+
+    it("sans instantané : clarifier le document d'une phase périmée par la date la laisse périmée", async () => {
+      await legacyStaleU()
+      await ask(SPEC_PATHS.backlog)
+      await age(SPEC_PATHS.backlog, 300)
+
+      await clarifyAll(cwd)
+
+      expect(await fs.readFile(abs(SPEC_PATHS.backlog), 'utf-8')).toContain('Node 20')
+      expect((await statusOf('U')).status).toBe('stale')
+    })
+  })
+
+  it("rédaction avec un bloc non refermé : la phase n'est pas enregistrée comme à jour", async () => {
+    await fs.remove(abs(SPEC_PATHS.backlog))
+    lead = () => stream(`\`\`\`\`\`markdown\n// docs/backlog.md\n${completeFiles().backlog}\n\`\`\`\`\`\n\`\`\`ts\ncoupé`)
+
+    const { gatePassed } = await runSpecPhase(cwd, 'U', config)
+
+    expect(gatePassed).toBe(false)
+    expect(process.exitCode).toBe(1)
+    expect(await changedUpstream(cwd, 'U')).toBeNull()
+    expect(output()).toContain('Réponse de rédaction incomplète')
+  })
+
+  it("« Étape suivante » ne nomme pas une phase déjà à jour", async () => {
+    await writeArchitecture()
+    await fs.outputFile(abs('.kuate/agents/business-analyst.md'), 'Tu es analyste.')
+
+    await specRunCommand(cwd, { phase: 'K' })
+
+    expect(output()).not.toContain('Étape suivante : kuate spec (phase U')
+    expect(output()).toContain('Paquet terminé')
+  })
+
+  it('passation refusée : la commande indiquée tient compte des phases validées', async () => {
+    await writeArchitecture()
+    await edit(SPEC_PATHS.backlog, 'US-002, AC-003', 'US-002')
+    await setPhaseOverride(cwd, 'U', 'validated')
+    await setPhaseOverride(cwd, 'A', 'skipped')
+
+    await specExportCommand(cwd, { target: 'claude' })
+
+    expect(output()).toContain('kuate spec --phase U')
   })
 })

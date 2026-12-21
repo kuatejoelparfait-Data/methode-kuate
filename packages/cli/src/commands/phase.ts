@@ -3,6 +3,7 @@ import fs from 'fs-extra'
 import chalk from 'chalk'
 import * as p from '@clack/prompts'
 import {
+  readSpecFiles,
   isKuateProject,
   readConfig,
   readGlobalAiConfig,
@@ -18,7 +19,7 @@ import { AGENTS_BUSINESS } from '@methode-kuate/agents-business'
 import { AGENTS_CONTENT } from '@methode-kuate/agents-content'
 import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import { initI18n } from '../i18n/index.js'
-import { saveProposed, detectReported, failureMessage } from '../utils/save.js'
+import { saveProposed, detectReported, failureMessage, recordSnapshots } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -437,6 +438,7 @@ async function autonomousPhaseT(
     let failed = false
     const written: string[] = []
     let attempts = 0
+    let remarks: string[] = []
     const MAX_ATTEMPTS = 2
 
     // Instruction de format fichier — obligatoire pour detectFilesInOutput
@@ -450,8 +452,9 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
     while (!approved && attempts < MAX_ATTEMPTS) {
       const taskPrompt = attempts === 0
         ? task.description + FILE_FORMAT_INSTRUCTION
-        : `CORRECTION DEMANDEE -- Reprends et corrige les problemes suivants, en regénérant TOUS les fichiers dans le bon format.\n\nProblemes : ${output.slice(0, 500)}\n\nFix demandé : ${task.description}` + FILE_FORMAT_INSTRUCTION
+        : `CORRECTION DEMANDEE -- Reprends et corrige les problemes suivants, en regénérant TOUS les fichiers dans le bon format.\n\nProblemes relevés par la revue :\n${remarks.map(r => `- ${r}`).join('\n')}\n\nTache : ${task.description}` + FILE_FORMAT_INSTRUCTION
 
+      const seen = await readSpecFiles(cwd)
       try {
         const result = await runAgent({
           agentId: task.agentId,
@@ -470,6 +473,7 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
       console.log('\n')
 
       const files = detectReported(output)
+      const before = written.length
       if (files.length > 0) {
         if (autoSave) {
           written.push(...await saveProposed(cwd, files))
@@ -483,6 +487,7 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
           }
         }
       }
+      await recordSnapshots(cwd, written.slice(before), output, seen)
 
       if (output.length > 100) {
         const reviewSpin = p.spinner()
@@ -500,6 +505,7 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
           reviewSpin.stop(chalk.green('Code valide'))
           approved = true
         } else {
+          remarks = [...review.issues, review.fixInstructions].filter(Boolean)
           reviewSpin.stop(chalk.yellow(`${review.issues.length} probleme(s) identifie(s)`))
           for (const issue of review.issues) {
             console.log(chalk.yellow(`    - ${issue}`))
@@ -609,6 +615,7 @@ async function interactivePhaseLoop(
     console.log()
 
     let result
+    const seen = await readSpecFiles(cwd)
     try {
       result = await runAgent({
         agentId: String(selectedAgent),
@@ -636,7 +643,7 @@ async function interactivePhaseLoop(
         initialValue: true,
       })
       if (!p.isCancel(saveFiles) && saveFiles) {
-        await saveProposed(cwd, detectedFiles)
+        await recordSnapshots(cwd, await saveProposed(cwd, detectedFiles), result.content, seen)
         console.log()
       }
     }

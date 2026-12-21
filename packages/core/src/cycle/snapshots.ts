@@ -45,6 +45,11 @@ export async function saveSnapshot(cwd: string, phase: SpecPhase, seen?: SpecFil
   }
 }
 
+/** Les documents amont de la phase sont-ils les mêmes dans les deux paquets ? */
+export function sameUpstream(phase: SpecPhase, a: SpecFiles, b: SpecFiles): boolean {
+  return UPSTREAM[phase].every(rel => normalize(upstreamText(a, rel)) === normalize(upstreamText(b, rel)))
+}
+
 /** Documents amont modifiés depuis l'instantané ; null s'il n'y a pas d'instantané complet. */
 export async function changedUpstream(cwd: string, phase: SpecPhase): Promise<UpstreamChange[] | null> {
   const files = await readSpecFiles(cwd)

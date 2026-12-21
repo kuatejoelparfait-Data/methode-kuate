@@ -120,7 +120,9 @@ export async function specExportCommand(cwd: string, opts: { target: ExportTarge
     console.log(chalk.red(`  Passation refusée : ${errors.length} erreur(s) dans le paquet de specs.`))
     printAnalysis(analysis)
     console.log()
-    console.log(chalk.dim('  Corrigez-les (kuate spec), ou forcez avec --force.'))
+    const { phase, ignored } = await nextSpecPhase(cwd)
+    const commands = [...ignored.map(i => `kuate spec --phase ${i.phase}`), ...(phase ? ['kuate spec'] : [])]
+    console.log(chalk.dim(`  Corrigez-les (${commands.join(', puis ') || 'kuate spec'}), ou forcez avec --force.`))
     process.exitCode = 1
     return
   }
@@ -235,10 +237,12 @@ export async function specRunCommand(cwd: string, opts: AiSelectOptions & { phas
   const { gatePassed } = await runSpecPhase(cwd, phase, aiConfig)
   console.log()
   if (gatePassed) {
-    const next = phases[phases.indexOf(phase) + 1]
+    const { phase: next, ignored } = await nextSpecPhase(cwd)
     console.log(next
       ? chalk.dim(`  Étape suivante : kuate spec (phase ${next}, agent ${SPEC_PHASE_AGENTS[next].lead}).`)
-      : chalk.dim(`  Paquet terminé : kuate spec export --target ${Object.keys(EXPORT_FILES).join('|')}`))
+      : ignored.length > 0
+        ? chalk.dim('  Aucune autre phase à traiter.')
+        : chalk.dim(`  Paquet terminé : kuate spec export --target ${Object.keys(EXPORT_FILES).join('|')}`))
   }
   console.log()
 }

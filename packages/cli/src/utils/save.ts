@@ -1,8 +1,15 @@
 import path from 'node:path'
 import fs from 'fs-extra'
 import chalk from 'chalk'
-import { detectFilesWithWarnings, resolveSafePath, writeProposed, IncompleteResponseError } from '@methode-kuate/core'
-import type { DetectedFile } from '@methode-kuate/core'
+import {
+  detectFilesWithWarnings,
+  resolveSafePath,
+  writeProposed,
+  saveSnapshot,
+  IncompleteResponseError,
+  PHASE_DOCS,
+} from '@methode-kuate/core'
+import type { DetectedFile, SpecFiles } from '@methode-kuate/core'
 
 /** Message d'échec d'un appel IA : ne pas annoncer « rien n'a été écrit » si des fichiers l'ont déjà été. */
 export function failureMessage(err: unknown, written: string[], state = 'non revus'): string {
@@ -15,7 +22,10 @@ export function failureMessage(err: unknown, written: string[], state = 'non rev
 /** Fichiers détectés dans une réponse de l'IA, en signalant une réponse tronquée. */
 export function detectReported(content: string): DetectedFile[] {
   const { files, warnings } = detectFilesWithWarnings(content)
-  for (const w of warnings) console.log(chalk.yellow(`  ⚠ La réponse de l'IA semble tronquée. ${w}`))
+  for (const w of warnings) {
+    const cut = w.startsWith('Bloc de code non refermé') ? "La réponse de l'IA semble tronquée. " : ''
+    console.log(chalk.yellow(`  ⚠ ${cut}${w}`))
+  }
   return files
 }
 
@@ -37,7 +47,7 @@ export async function saveProposed(cwd: string, files: { filename: string; conte
     try {
       const res = await writeProposed(cwd, f.filename, f.content)
       if (!res.written) {
-        console.log(`    ${chalk.yellow(`refusé (hors du projet ou dossier protégé) : ${f.filename}`)}`)
+        console.log(`    ${chalk.yellow(res.reason ?? `refusé (hors du projet ou dossier protégé) : ${f.filename}`)}`)
         continue
       }
       saved.push(res.path)
@@ -47,4 +57,15 @@ export async function saveProposed(cwd: string, files: { filename: string; conte
     }
   }
   return saved
+}
+
+/**
+ * Après une commande autre que `kuate spec` : un document de phase K, U ou A écrit depuis une réponse
+ * complète a vu les documents amont `seen` (lus avant l'appel à l'agent) ; on les enregistre.
+ */
+export async function recordSnapshots(cwd: string, saved: string[], answer: string, seen: SpecFiles): Promise<void> {
+  if (detectFilesWithWarnings(answer).warnings.length > 0) return
+  for (const phase of ['K', 'U', 'A'] as const) {
+    if (saved.includes(PHASE_DOCS[phase])) await saveSnapshot(cwd, phase, seen)
+  }
 }

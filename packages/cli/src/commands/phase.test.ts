@@ -2,15 +2,16 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'fs-extra'
-import { initKuateStructure } from '@methode-kuate/core'
+import { initKuateStructure, saveSnapshot, changedUpstream } from '@methode-kuate/core'
 import { phaseCommand } from './phase.js'
 
-const answers = vi.hoisted(() => ({ select: [] as string[] }))
+const answers = vi.hoisted(() => ({ select: [] as string[], text: [] as string[] }))
 const messages = vi.hoisted(() => [] as string[])
 
 vi.mock('@clack/prompts', () => ({
   select: vi.fn(async () => answers.select.shift()),
   confirm: vi.fn(async () => true),
+  text: vi.fn(async () => answers.text.shift()),
   isCancel: () => false,
   cancel: vi.fn(),
   spinner: () => ({ start: vi.fn(), stop: (m: string) => { messages.push(m) } }),
@@ -21,7 +22,7 @@ vi.mock('../utils/ai-select.js', () => ({
   resolveAiConfig: async () => ({ provider: 'anthropic', model: 'claude-haiku-4-5-20251001', anthropicKey: 'sk-ant-test' }),
 }))
 
-describe('phase T autonome : revue coupée', () => {
+describe('kuate phase', () => {
   let cwd: string
 
   beforeEach(async () => {
@@ -60,5 +61,49 @@ describe('phase T autonome : revue coupée', () => {
     expect(await fs.pathExists(path.join(cwd, 'src', 'a.ts'))).toBe(true)
     const memory = await fs.readFile(path.join(cwd, '.kuate', 'context', 'memory.md'), 'utf-8')
     expect(memory).not.toContain('termine')
+  })
+
+  const sse = (text: string) => new Response(
+    `data: ${JSON.stringify({ type: 'content_block_delta', delta: { type: 'text_delta', text } })}\n\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n`,
+  )
+  const json = (value: unknown) => Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(value) }] })
+
+  it('la correction automatique reçoit les remarques de la revue', async () => {
+    const task = { id: 'task-01', title: 'API', agentId: 'dev-senior', description: 'Génère le code', phase: 'T' }
+    const code = '```ts\n// src/a.ts\n' + 'export const a = 1\n'.repeat(10) + '```\n'
+    const replies = [
+      () => json({ tasks: [task] }),
+      () => sse(code),
+      () => json({ approved: false, issues: ['REMARQUE-ZEBRA'] }),
+      () => sse(code),
+      () => json({ approved: true, issues: [] }),
+    ]
+    const sent: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { body: string }) => {
+      sent.push((JSON.parse(init.body) as { messages: Array<{ content: string }> }).messages.at(-1)!.content)
+      return replies.shift()!()
+    }))
+    answers.select = ['autonomous', 'auto']
+
+    await phaseCommand(cwd, 'T')
+
+    expect(sent[3]).toContain('REMARQUE-ZEBRA')
+  })
+
+  it.each([
+    ['complète', '`````markdown\n// docs/backlog.md\n# Backlog\n`````\n', []],
+    ['incomplète', '`````markdown\n// docs/backlog.md\n# Backlog\n`````\n```ts\ncoupé', ['docs/specs.md']],
+  ])('phase U, réponse %s : instantané des documents amont lus', async (_name, answer, stale) => {
+    await fs.outputFile(path.join(cwd, '.kuate', 'agents', 'chef-projet.md'), 'Tu es chef de projet.')
+    await fs.outputFile(path.join(cwd, 'docs', 'specs.md'), 'ancienne')
+    await saveSnapshot(cwd, 'U')
+    await fs.outputFile(path.join(cwd, 'docs', 'specs.md'), 'nouvelle')
+    vi.stubGlobal('fetch', vi.fn(async () => sse(answer)))
+    answers.select = ['chef-projet', 'quit']
+    answers.text = ['rédige le backlog', '']
+
+    await phaseCommand(cwd, 'U')
+
+    expect((await changedUpstream(cwd, 'U'))!.map(c => c.file)).toEqual(stale)
   })
 })

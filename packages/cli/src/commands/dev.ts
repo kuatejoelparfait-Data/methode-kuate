@@ -17,6 +17,7 @@ import { spawn, execSync, type ChildProcess } from 'node:child_process'
 import chalk from 'chalk'
 import * as p from '@clack/prompts'
 import {
+  readSpecFiles,
   isKuateProject,
   readConfig,
   readGlobalAiConfig,
@@ -25,7 +26,7 @@ import {
   PROVIDER_LABELS,
 } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
-import { saveProposed, detectReported } from '../utils/save.js'
+import { saveProposed, detectReported, recordSnapshots } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -647,6 +648,7 @@ async function interactiveDevLoop(
       console.log(chalk.dim('  ' + '-'.repeat(55)))
       console.log()
 
+      const seen = await readSpecFiles(cwd)
       try {
         const result = await runAgent({
           agentId: selectedAgent,
@@ -668,6 +670,7 @@ async function interactiveDevLoop(
 
       const files = detectReported(output)
       const saved = await saveProposed(cwd, files)
+      await recordSnapshots(cwd, saved, output, seen)
 
       if (saved.length > 0) {
         const retest = await p.confirm({ message: 'Relancer les tests ?', initialValue: true })

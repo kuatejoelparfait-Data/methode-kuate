@@ -3,13 +3,14 @@ import fs from 'fs-extra'
 import chalk from 'chalk'
 import * as p from '@clack/prompts'
 import {
+  readSpecFiles,
   isKuateProject,
   readConfig,
   readGlobalAiConfig,
   runAgent,
 } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
-import { saveProposed, detectReported } from '../utils/save.js'
+import { saveProposed, detectReported, recordSnapshots } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -33,6 +34,7 @@ export async function runCommand(cwd: string, agentId: string, task: string, aiO
   console.log()
 
   let result
+  const seen = await readSpecFiles(cwd)
   try {
     result = await runAgent({
       agentId,
@@ -68,6 +70,7 @@ export async function runCommand(cwd: string, agentId: string, task: string, aiO
 
     if (!p.isCancel(saveAll) && saveAll) {
       const saved = await saveProposed(cwd, files)
+      await recordSnapshots(cwd, saved, result.content, seen)
       console.log()
       if (saved.length > 0) p.log.success(chalk.green(`${saved.length} fichier(s) sauvegardé(s) dans le projet`))
     }

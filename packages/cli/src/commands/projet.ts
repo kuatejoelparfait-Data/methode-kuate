@@ -17,6 +17,7 @@ import fs from 'fs-extra'
 import chalk from 'chalk'
 import * as p from '@clack/prompts'
 import {
+  readSpecFiles,
   isKuateProject,
   readConfig,
   readGlobalAiConfig,
@@ -35,7 +36,7 @@ import { AGENTS_BUSINESS } from '@methode-kuate/agents-business'
 import { AGENTS_CONTENT } from '@methode-kuate/agents-content'
 import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import { initI18n } from '../i18n/index.js'
-import { saveProposed, detectReported } from '../utils/save.js'
+import { saveProposed, detectReported, recordSnapshots } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -558,6 +559,7 @@ async function runPhase(
   console.log()
 
   let output = ''
+  const seen = await readSpecFiles(cwd)
   try {
     const result = await runAgent({
       agentId,
@@ -592,7 +594,8 @@ async function runPhase(
   donePhaseDocs.push(...delivered)
 
   // Sauvegarder aussi les autres fichiers détectés
-  await saveProposed(cwd, detectedFiles.filter(f => f !== targetFile))
+  const others = await saveProposed(cwd, detectedFiles.filter(f => f !== targetFile))
+  await recordSnapshots(cwd, [...delivered, ...others], output, seen)
 
   await logMemory(cwd, phase.id, `Phase ${phase.id} (${phase.name}) : ${phase.output} genere par ${agentId}.`)
 
@@ -640,7 +643,7 @@ async function runPhaseT(
       {
         value: 'autonomous',
         label: chalk.bold.hex(color)('Autonome — les agents generent tout le code jusqu\'a la fin'),
-        hint: 'L\'IA planifie les taches, code, valide et itere',
+        hint: 'L\'IA planifie puis code',
       },
       {
         value: 'export',
@@ -726,6 +729,7 @@ async function runPhaseT(
     console.log()
 
     let output = ''
+    const seen = await readSpecFiles(cwd)
     try {
       const result = await runAgent({
         agentId: task.agentId,
@@ -747,6 +751,7 @@ async function runPhaseT(
 
     const files = detectReported(output)
     const saved = await saveProposed(cwd, files)
+    await recordSnapshots(cwd, saved, output, seen)
     allGeneratedFiles.push(...saved)
 
     await logMemory(cwd, 'T', `${task.title} (${task.agentId}) — ${saved.length} fichier(s) genere(s)`)

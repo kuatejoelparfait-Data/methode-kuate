@@ -28,6 +28,7 @@ import {
   upstreamText,
   changedUpstream,
   saveSnapshot,
+  sameUpstream,
   computeCycleStatus,
   readCycle,
   PHASE_DOCS,
@@ -134,6 +135,8 @@ function stepTitle(label: string, detail: string): void {
 
 /** Pose chaque question ouverte ([NEEDS CLARIFICATION]) à l'humain et enregistre les réponses. */
 export async function clarifyAll(cwd: string): Promise<{ resolved: number; remaining: number }> {
+  // Un document périmé par la date (sans instantané) le reste : répondre à une question ne le régénère pas.
+  const dated = (await Promise.all((['K', 'U', 'A'] as const).map(ph => staleByDate(cwd, ph)))).filter(d => d !== null)
   const files = await readSpecFiles(cwd)
   const entries: Array<[string, string]> = [
     [SPEC_PATHS.constitution, files.constitution],
@@ -179,6 +182,7 @@ export async function clarifyAll(cwd: string): Promise<{ resolved: number; remai
     if (text !== original) await writeWithBackup(cwd, rel, text)
   }
   if (journal !== files.clarifications && journal !== undefined) await writeWithBackup(cwd, SPEC_PATHS.clarifications, journal)
+  for (const d of dated) await fs.utimes(d.file, d.atime, d.mtime)
   return { resolved, remaining }
 }
 
@@ -329,6 +333,7 @@ async function runPhaseSteps(cwd: string, phase: SpecPhase, aiConfig: AiConfig, 
   }
 
   let saved: string[]
+  let cutDraft = false
   let written: string[] = []
   if (revise) {
     stepTitle('1/5 Rédaction', 'ignorée : révision du document existant')
@@ -343,7 +348,9 @@ async function runPhaseSteps(cwd: string, phase: SpecPhase, aiConfig: AiConfig, 
       aiConfig,
     })
     if (authored === null) return { gatePassed: false }
-    saved = (await savePhaseOutputs(cwd, phase, authored)).saved
+    const draft = await savePhaseOutputs(cwd, phase, authored)
+    saved = draft.saved
+    cutDraft = draft.incomplete
     if (saved.length === 0) {
       return { gatePassed: false, noOutput: lead }
     }
@@ -415,7 +422,10 @@ async function runPhaseSteps(cwd: string, phase: SpecPhase, aiConfig: AiConfig, 
   }
 
   stepTitle('4/5 Clarification', 'questions ouvertes')
+  const beforeClarify = await readSpecFiles(cwd)
   const { resolved, remaining } = await clarifyAll(cwd)
+  // Amont inchangé jusqu'ici : ce que les réponses y ajoutent fait partie de la phase.
+  const seen = sameUpstream(phase, files, beforeClarify) ? await readSpecFiles(cwd) : files
   console.log(chalk.dim(`  ${resolved} résolue(s), ${remaining} restante(s)`))
 
   stepTitle('5/5 Porte de complétude', `phase ${phase}`)
@@ -428,12 +438,14 @@ async function runPhaseSteps(cwd: string, phase: SpecPhase, aiConfig: AiConfig, 
   if (errors.length === 0) console.log(chalk.green(`  Phase ${phase} complète.`))
   const gateErrors = errors.length
 
-  // Relecture ou révision incomplète : la phase n'est ni enregistrée comme à jour ni notée dans l'historique.
-  if (cutReview || cutRevision) {
-    return { gatePassed: false, gateErrors, incomplete: cutReview ? 'Relecture incomplète' : 'Réponse de révision incomplète (bloc non fermé)' }
-  }
+  // Rédaction, relecture ou révision incomplète : la phase n'est ni enregistrée comme à jour ni notée dans l'historique.
+  const incomplete = cutReview ? 'Relecture incomplète'
+    : cutRevision ? 'Réponse de révision incomplète (bloc non fermé ou imbriqué)'
+    : cutDraft ? 'Réponse de rédaction incomplète (bloc non fermé ou imbriqué)'
+    : undefined
+  if (incomplete) return { gatePassed: false, gateErrors, incomplete }
   if (errors.length === 0) {
-    await saveSnapshot(cwd, phase, files)
+    await saveSnapshot(cwd, phase, seen)
     if ((await changedUpstream(cwd, phase))?.length) {
       await recordHistory(cwd, { agentId: lead, task: `Spécification phase ${phase}`, phase })
       return { gatePassed: false, recorded: true, upstreamMoved: true }
