@@ -6,6 +6,16 @@ import { backupFile } from '../cycle/index.js'
 /** Dossiers que l'IA ne doit jamais modifier. */
 const PROTECTED_DIRS = new Set(['.git', '.kuate', '.claude'])
 
+/** Noms de périphériques Windows, réservés avec ou sans extension. */
+const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(\..*)?$/i
+/** Caractères interdits dans un nom de fichier Windows. */
+const FORBIDDEN_CHARS = /[\x00-\x1f<>"|?*]/
+
+/** Nom que Windows refuse ou transforme en silence. */
+function invalidName(segment: string): boolean {
+  return /[. ]$/.test(segment) || RESERVED_NAME.test(segment) || FORBIDDEN_CHARS.test(segment)
+}
+
 export interface WriteResult {
   path: string
   written: boolean
@@ -41,18 +51,21 @@ function realTargetAllowed(cwd: string, segments: string[]): boolean {
 
 /**
  * Chemin relatif au projet, normalisé avec '/', ou null s'il est refusé :
- * absolu, hors du projet ou dans un dossier protégé.
+ * absolu, hors du projet, dans un dossier protégé ou avec un nom invalide sous Windows.
  */
 export function resolveSafePath(cwd: string, rel: string): string | null {
   const unix = rel.replace(/\\/g, '/')
   // ':' couvre les lecteurs Windows et les flux NTFS.
   if (unix.startsWith('/') || unix.includes(':')) return null
   const segments = unix.split('/').filter(s => s !== '' && s !== '.')
-  if (segments.length === 0 || !allowedSegments(segments)) return null
+  if (segments.length === 0 || !allowedSegments(segments) || segments.some(invalidName)) return null
   return realTargetAllowed(cwd, segments) ? segments.join('/') : null
 }
 
-/** Écrit un contenu produit par KUATE, après sauvegarde de l'ancienne version. */
+/**
+ * Écrit un contenu produit par KUATE, après sauvegarde de l'ancienne version.
+ * Aucun contrôle du chemin : ne jamais passer un chemin venant de l'IA (utiliser `writeProposed`).
+ */
 export async function writeOwned(cwd: string, rel: string, content: string): Promise<WriteResult> {
   const abs = path.join(cwd, rel)
   const unchanged = fs.existsSync(abs) && (await fs.readFile(abs, 'utf-8')) === content

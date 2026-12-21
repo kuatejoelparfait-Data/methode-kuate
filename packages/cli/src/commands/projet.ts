@@ -34,6 +34,7 @@ import { AGENTS_BUSINESS } from '@methode-kuate/agents-business'
 import { AGENTS_CONTENT } from '@methode-kuate/agents-content'
 import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import { initI18n } from '../i18n/index.js'
+import { saveProposed } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -240,12 +241,6 @@ async function findAgent(
     if (fs.existsSync(path.join(agentsDir, `${id}.md`))) return id
   }
   return null
-}
-
-async function saveDoc(cwd: string, relPath: string, content: string): Promise<void> {
-  const full = path.join(cwd, relPath)
-  await fs.ensureDir(path.dirname(full))
-  await fs.writeFile(full, content, 'utf-8')
 }
 
 async function loadDoc(cwd: string, relPath: string): Promise<string> {
@@ -578,24 +573,18 @@ async function runPhase(
     f.filename.includes(path.basename(phase.output, '.md')) || f.filename === phase.output
   )
 
-  if (targetFile) {
-    await saveDoc(cwd, targetFile.filename, targetFile.content)
-    p.log.success(chalk.green(`${targetFile.filename} sauvegarde`))
-    donePhaseDocs.push(targetFile.filename)
-  } else {
-    // Sauvegarde directe du contenu brut
-    await saveDoc(cwd, phase.output, output)
-    p.log.success(chalk.green(`${phase.output} sauvegarde`))
-    donePhaseDocs.push(phase.output)
+  let delivered = targetFile ? await saveProposed(cwd, [targetFile]) : []
+  if (delivered.length === 0) {
+    // Pas de bloc exploitable : sauvegarde directe du contenu brut
+    delivered = await saveProposed(cwd, [{ filename: phase.output, content: output }])
   }
+  if (delivered.length === 0) return false
+  donePhaseDocs.push(...delivered)
 
   // Sauvegarder aussi les autres fichiers détectés
-  for (const f of detectedFiles) {
-    if (f.filename !== phase.output && !f.filename.includes(path.basename(phase.output, '.md'))) {
-      await saveDoc(cwd, f.filename, f.content)
-      console.log(chalk.dim(`  + ${f.filename}`))
-    }
-  }
+  await saveProposed(cwd, detectedFiles.filter(f =>
+    f.filename !== phase.output && !f.filename.includes(path.basename(phase.output, '.md'))
+  ))
 
   await logMemory(cwd, phase.id, `Phase ${phase.id} (${phase.name}) : ${phase.output} genere par ${agentId}.`)
 
@@ -749,13 +738,10 @@ async function runPhaseT(
     console.log('\n')
 
     const files = detectFilesInOutput(output)
-    for (const f of files) {
-      await saveDoc(cwd, f.filename, f.content)
-      console.log(chalk.green(`  ${f.filename}`))
-      allGeneratedFiles.push(f.filename)
-    }
+    const saved = await saveProposed(cwd, files)
+    allGeneratedFiles.push(...saved)
 
-    await logMemory(cwd, 'T', `${task.title} (${task.agentId}) — ${files.length} fichier(s) genere(s)`)
+    await logMemory(cwd, 'T', `${task.title} (${task.agentId}) — ${saved.length} fichier(s) genere(s)`)
   }
 
   // Résumé Phase T

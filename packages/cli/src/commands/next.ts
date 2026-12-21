@@ -12,7 +12,6 @@ import {
   formatHistory,
   fallbackSuggestions,
   recordHistory,
-  backupFile,
   generateNextSuggestions,
   runAgent,
   detectFilesInOutput,
@@ -24,6 +23,7 @@ import { AGENTS_CONTENT } from '@methode-kuate/agents-content'
 import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import type { AgentDefinition } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
+import { saveProposed } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import { renderTracker } from '../utils/cycle-view.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
@@ -318,13 +318,7 @@ export async function nextCommand(cwd: string, aiOpts: AiSelectOptions = {}): Pr
         initialValue: true,
       })
       if (!p.isCancel(saveFiles) && saveFiles) {
-        for (const f of files) {
-          const filePath = path.join(cwd, f.filename)
-          await backupFile(cwd, f.filename)
-          await fs.ensureDir(path.dirname(filePath))
-          await fs.writeFile(filePath, f.content, 'utf-8')
-          console.log(`    ${chalk.green('✓')} ${f.filename}`)
-        }
+        await saveProposed(cwd, files)
         console.log()
       }
     }

@@ -22,9 +22,11 @@ import {
   readGlobalAiConfig,
   runAgent,
   detectFilesInOutput,
+  writeOwned,
   PROVIDER_LABELS,
 } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
+import { saveProposed } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -208,7 +210,8 @@ const KNOWN_VERSIONS: Record<string, string> = {
   resend: '^3.2.0',
 }
 
-function sanitizePackageJson(pkgPath: string): { fixed: boolean; changes: string[] } {
+async function sanitizePackageJson(cwd: string): Promise<{ fixed: boolean; changes: string[] }> {
+  const pkgPath = path.join(cwd, 'package.json')
   const changes: string[] = []
   try {
     const raw = fs.readFileSync(pkgPath, 'utf-8')
@@ -240,7 +243,7 @@ function sanitizePackageJson(pkgPath: string): { fixed: boolean; changes: string
     fixDeps(pkg.peerDependencies as Record<string, string>, 'peerDependencies')
 
     if (changes.length > 0) {
-      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf-8')
+      await writeOwned(cwd, 'package.json', JSON.stringify(pkg, null, 2) + '\n')
     }
     return { fixed: changes.length > 0, changes }
   } catch {
@@ -520,12 +523,7 @@ Un bloc par fichier. Ne génère que les fichiers qui ont besoin d'être corrig�
     return false
   }
 
-  for (const f of fixedFiles) {
-    const fullPath = path.join(cwd, f.filename)
-    await fs.ensureDir(path.dirname(fullPath))
-    await fs.writeFile(fullPath, f.content, 'utf-8')
-    console.log(chalk.green(`  Corrige : ${f.filename}`))
-  }
+  await saveProposed(cwd, fixedFiles)
 
   console.log()
 
@@ -665,14 +663,9 @@ async function interactiveDevLoop(
       console.log('\n')
 
       const files = detectFilesInOutput(output)
-      for (const f of files) {
-        const fullPath = path.join(cwd, f.filename)
-        await fs.ensureDir(path.dirname(fullPath))
-        await fs.writeFile(fullPath, f.content, 'utf-8')
-        console.log(chalk.green(`  ${f.filename}`))
-      }
+      const saved = await saveProposed(cwd, files)
 
-      if (files.length > 0) {
+      if (saved.length > 0) {
         const retest = await p.confirm({ message: 'Relancer les tests ?', initialValue: true })
         if (!p.isCancel(retest) && retest) {
           const result = await runTests(cwd, testCmd)
@@ -882,12 +875,7 @@ Un bloc par fichier. Le nom du fichier TOUJOURS en premiere ligne en commentaire
 
       // Sauvegarder les fichiers générés
       const setupFiles = detectFilesInOutput(setupOutput)
-      for (const f of setupFiles) {
-        const fullPath = path.join(cwd, f.filename)
-        await fs.ensureDir(path.dirname(fullPath))
-        await fs.writeFile(fullPath, f.content, 'utf-8')
-        console.log(chalk.green(`  ${f.filename}`))
-      }
+      await saveProposed(cwd, setupFiles)
 
       // Si package.json pas détecté dans les blocs, chercher dans la sortie brute
       if (!setupFiles.some(f => f.filename === 'package.json')) {
@@ -898,8 +886,7 @@ Un bloc par fichier. Le nom du fichier TOUJOURS en premiere ligne en commentaire
           try {
             const pkgContent = pkgMatch[1] ?? pkgMatch[0]
             JSON.parse(pkgContent) // valider
-            await fs.writeFile(path.join(cwd, 'package.json'), pkgContent.trim(), 'utf-8')
-            console.log(chalk.green('  package.json (extrait)'))
+            await saveProposed(cwd, [{ filename: 'package.json', content: pkgContent.trim() }])
           } catch { /* ignore */ }
         }
       }
@@ -911,7 +898,7 @@ Un bloc par fichier. Le nom du fichier TOUJOURS en premiere ligne en commentaire
       }
 
       // Sanitiser les versions invalides generees par l'IA
-      const { fixed, changes } = sanitizePackageJson(path.join(cwd, 'package.json'))
+      const { fixed, changes } = await sanitizePackageJson(cwd)
       if (fixed) {
         console.log(chalk.yellow(`  Versions corrigees dans package.json (${changes.length}) :`))
         for (const c of changes.slice(0, 6)) console.log(chalk.dim(`    ${c}`))
@@ -923,9 +910,8 @@ Un bloc par fichier. Le nom du fichier TOUJOURS en premiere ligne en commentaire
 
   // Sanitiser package.json existant avant install (peut avoir ete genere par Phase T)
   {
-    const pkgPath = path.join(cwd, 'package.json')
-    if (fs.existsSync(pkgPath)) {
-      const { fixed, changes } = sanitizePackageJson(pkgPath)
+    if (fs.existsSync(path.join(cwd, 'package.json'))) {
+      const { fixed, changes } = await sanitizePackageJson(cwd)
       if (fixed) {
         console.log(chalk.yellow(`  Versions npm invalides corrigees (${changes.length}) :`))
         for (const c of changes.slice(0, 6)) console.log(chalk.dim(`    ${c}`))

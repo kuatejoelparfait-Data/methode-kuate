@@ -32,6 +32,7 @@ import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import type { KuateConfig, Lang, MethodologyId, DomainId } from '@methode-kuate/core'
 import { initI18n, t } from '../i18n/index.js'
 import { detectSystemLang } from '../utils/lang.js'
+import { saveProposed } from '../utils/save.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -346,17 +347,12 @@ and recommended KUATE phase breakdown (K/U/A/T/E). Be concrete and actionable.`
 
           const filesFound = detectFilesInOutput(res.content)
           if (filesFound.length > 0) {
-            for (const f of filesFound) {
-              await fs.ensureDir(path.dirname(path.join(cwd, f.filename)))
-              await fs.writeFile(path.join(cwd, f.filename), f.content, 'utf-8')
-              console.log(`    ${chalk.green(f.filename)}`)
-            }
+            await saveProposed(cwd, filesFound)
           } else {
             const sv = await p.confirm({ message: 'Sauvegarder dans docs/specs.md ?', initialValue: true })
             if (!p.isCancel(sv) && sv) {
-              await fs.ensureDir(path.join(cwd, 'docs'))
-              await fs.writeFile(path.join(cwd, 'docs', 'specs.md'), res.content, 'utf-8')
-              p.log.success(chalk.green('docs/specs.md cree'))
+              const saved = await saveProposed(cwd, [{ filename: 'docs/specs.md', content: res.content }])
+              if (saved.length > 0) p.log.success(chalk.green('docs/specs.md cree'))
             }
           }
         } catch (err) {
@@ -1088,11 +1084,7 @@ Use the project context available.`
         initialValue: true,
       })
       if (!p.isCancel(saveFiles) && saveFiles) {
-        for (const f of files) {
-          await fs.ensureDir(path.dirname(path.join(cwd, f.filename)))
-          await fs.writeFile(path.join(cwd, f.filename), f.content, 'utf-8')
-          console.log(`    ${chalk.green('✓')} ${f.filename}`)
-        }
+        await saveProposed(cwd, files)
       }
     } else {
       // Sauvegarder les specs comme docs/specs.md
@@ -1101,9 +1093,8 @@ Use the project context available.`
         initialValue: true,
       })
       if (!p.isCancel(saveSpec) && saveSpec) {
-        await fs.ensureDir(path.join(cwd, 'docs'))
-        await fs.writeFile(path.join(cwd, 'docs', 'specs.md'), result.content, 'utf-8')
-        p.log.success(chalk.green('Specs sauvegardées dans docs/specs.md'))
+        const saved = await saveProposed(cwd, [{ filename: 'docs/specs.md', content: result.content }])
+        if (saved.length > 0) p.log.success(chalk.green('Specs sauvegardées dans docs/specs.md'))
       }
     }
 
@@ -1218,11 +1209,7 @@ Use the project context available.`
           initialValue: true,
         })
         if (!p.isCancel(sv) && sv) {
-          for (const f of files) {
-            await fs.ensureDir(path.dirname(path.join(cwd, f.filename)))
-            await fs.writeFile(path.join(cwd, f.filename), f.content, 'utf-8')
-            console.log(`    ${chalk.green('✓')} ${f.filename}`)
-          }
+          await saveProposed(cwd, files)
         }
       } else {
         // Sauvegarder la réponse si c'est des specs/analyse
@@ -1231,10 +1218,9 @@ Use the project context available.`
           initialValue: true,
         })
         if (!p.isCancel(saveDoc) && saveDoc) {
-          await fs.ensureDir(path.join(cwd, 'docs'))
-          const filename = `${selected.agentId}-${new Date().toISOString().split('T')[0]}.md`
-          await fs.writeFile(path.join(cwd, 'docs', filename), res.content, 'utf-8')
-          p.log.success(chalk.green(`Sauvegardé dans docs/${filename}`))
+          const filename = `docs/${selected.agentId}-${new Date().toISOString().split('T')[0]}.md`
+          const saved = await saveProposed(cwd, [{ filename, content: res.content }])
+          if (saved.length > 0) p.log.success(chalk.green(`Sauvegardé dans ${saved[0]}`))
         }
       }
     } catch (err) {

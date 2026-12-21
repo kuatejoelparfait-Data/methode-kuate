@@ -19,7 +19,7 @@ import {
   applyClarification,
   appendClarification,
   ensureConstitutionFlags,
-  backupFile,
+  writeOwned,
   recordHistory,
   SPEC_PHASE_AGENTS,
   SPEC_PATHS,
@@ -27,18 +27,18 @@ import {
 } from '@methode-kuate/core'
 import type { AiConfig, SpecFiles, SpecPhase, SpecReviewIssue } from '@methode-kuate/core'
 import { PHASE_COLORS } from './cycle-view.js'
+import { saveProposed } from './save.js'
 
 export function isInteractive(): boolean {
   return !!process.stdin.isTTY && !!process.stdout.isTTY
 }
 
-/** Écrit un fichier en sauvegardant l'ancienne version dans .kuate/backups/. */
+/**
+ * Écrit un fichier de KUATE en sauvegardant l'ancienne version dans .kuate/backups/.
+ * Ne jamais passer un chemin venant de l'IA (utiliser `saveProposed`).
+ */
 export async function writeWithBackup(cwd: string, rel: string, content: string): Promise<string | null> {
-  const backup = await backupFile(cwd, rel)
-  const abs = path.join(cwd, rel)
-  await fs.ensureDir(path.dirname(abs))
-  await fs.writeFile(abs, content, 'utf-8')
-  return backup
+  return (await writeOwned(cwd, rel, content)).backup
 }
 
 async function loadAgentPrompt(cwd: string, agentId: string): Promise<string | null> {
@@ -72,13 +72,7 @@ async function savePhaseOutputs(cwd: string, phase: SpecPhase, content: string):
   const extracted = extractDocFiles(content)
   for (const w of extracted.warnings) console.log(chalk.yellow(`    ${w}`))
   const files = filterDocFiles(extracted.files).filter(f => isPhaseOutput(phase, f.filename))
-  const saved: string[] = []
-  for (const f of files) {
-    const backup = await writeWithBackup(cwd, f.filename, f.content)
-    saved.push(f.filename)
-    console.log(`    ${chalk.green('✓')} ${f.filename}${backup ? chalk.dim(`  (ancienne version : ${backup})`) : ''}`)
-  }
-  return saved
+  return saveProposed(cwd, files)
 }
 
 async function readDocs(cwd: string, rels: string[]): Promise<string> {

@@ -18,6 +18,7 @@ import { AGENTS_BUSINESS } from '@methode-kuate/agents-business'
 import { AGENTS_CONTENT } from '@methode-kuate/agents-content'
 import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import { initI18n } from '../i18n/index.js'
+import { saveProposed } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -44,12 +45,6 @@ function getInstalledAgentsForPhase(cwd: string, phase: Phase): string[] {
   return PHASE_AGENTS[phase].filter(id =>
     fs.existsSync(path.join(cwd, '.kuate', 'agents', `${id}.md`))
   )
-}
-
-async function saveFile(cwd: string, filename: string, content: string): Promise<void> {
-  const filePath = path.join(cwd, filename)
-  await fs.ensureDir(path.dirname(filePath))
-  await fs.writeFile(filePath, content, 'utf-8')
 }
 
 async function saveMemoryEntry(cwd: string, agentId: string, note: string): Promise<void> {
@@ -473,21 +468,14 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
       const files = detectFilesInOutput(output)
       if (files.length > 0) {
         if (autoSave) {
-          for (const f of files) {
-            await saveFile(cwd, f.filename, f.content)
-            console.log(chalk.green(`  ${f.filename}`))
-            allGeneratedFiles.push(f.filename)
-          }
+          allGeneratedFiles.push(...await saveProposed(cwd, files))
         } else {
           const sv = await p.confirm({
             message: `Sauvegarder ${files.length} fichier(s) ?`,
             initialValue: true,
           })
           if (!p.isCancel(sv) && sv) {
-            for (const f of files) {
-              await saveFile(cwd, f.filename, f.content)
-              allGeneratedFiles.push(f.filename)
-            }
+            allGeneratedFiles.push(...await saveProposed(cwd, files))
           }
         }
       }
@@ -634,10 +622,7 @@ async function interactivePhaseLoop(
         initialValue: true,
       })
       if (!p.isCancel(saveFiles) && saveFiles) {
-        for (const f of detectedFiles) {
-          await saveFile(cwd, f.filename, f.content)
-          console.log(chalk.green(`    ${f.filename}`))
-        }
+        await saveProposed(cwd, detectedFiles)
         console.log()
       }
     }

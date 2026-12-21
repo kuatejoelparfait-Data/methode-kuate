@@ -27,6 +27,18 @@ describe('écriture sûre', () => {
   it.each(['.. /x.js', '.git::$INDEX_ALLOCATION/config', 'C:x', 'sous/.git/config', '.claude /settings.json', '.', './'])(
     'refuse aussi %s', rel => expect(resolveSafePath(cwd, rel)).toBeNull())
 
+  it.each(['con', 'PRN.txt', 'src/aux.ts', 'nul/a.ts', 'com1', 'COM9.log', 'lpt1.js', 'LPT9', 'con .txt'])(
+    'refuse le nom réservé Windows %s', rel => expect(resolveSafePath(cwd, rel)).toBeNull())
+
+  it.each(['a.ts.', 'a.ts ', 'src./a.ts', 'src /a.ts'])(
+    'refuse un point ou une espace finale : « %s »', rel => expect(resolveSafePath(cwd, rel)).toBeNull())
+
+  it.each(['a\x00.ts', 'a\n.ts', 'a\x1f', 'a<b', 'a>b', 'a"b', 'a|b', 'a?.ts', '*.ts'])(
+    'refuse le caractère interdit dans %j', rel => expect(resolveSafePath(cwd, rel)).toBeNull())
+
+  it.each(['console.ts', 'com10.ts', 'auxiliaire/nullable.ts', '.env.example', './.gitignore'])(
+    'accepte %s', rel => expect(resolveSafePath(cwd, rel)).not.toBeNull())
+
   it('normalise', () => expect(resolveSafePath(cwd, './src\\a.ts')).toBe('src/a.ts'))
 
   it('refuse un lien qui sort du projet ou mène à un dossier protégé', async () => {
