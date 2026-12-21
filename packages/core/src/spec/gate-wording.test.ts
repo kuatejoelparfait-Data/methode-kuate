@@ -44,8 +44,30 @@ describe('G1 — resserrement', () => {
 describe('liste Files — seuls les chemins', () => {
   const files = (body: string) => task(`Files:\n${body}`).files
 
-  it.each(['- Note : x', '- **Note:** y', '- Tests: b.test.ts', '- Couvre les cas'])('%s n\'est pas un fichier', l => {
-    expect(files(`- a.ts\n${l}`)).toEqual(['a.ts'])
+  it.each(['- Note : x', '- **Note:** y', '- Couvre les cas'])('%s n\'est pas un fichier et ne coupe pas la liste', l => {
+    expect(files(`- a.ts\n${l}\n- b.ts`)).toEqual(['a.ts', 'b.ts'])
+  })
+
+  it.each([
+    ['- Dockerfile: multi-stage', 'Dockerfile'],
+    ['- Makefile : cibles', 'Makefile'],
+    ['- Nouveau: src/a.ts', 'src/a.ts'],
+    ['- Tests: b.test.ts', 'b.test.ts'],
+    ['- **Nouveau :** `src/a.ts`', 'src/a.ts'],
+    ['- src/My Folder/a.ts', 'src/My Folder/a.ts'],
+    ['- docs/Mon Guide.md', 'docs/Mon Guide.md'],
+    ['- src/My Folder/a.ts à créer', 'src/My Folder/a.ts'],
+    ['- Créer src/a.ts', 'src/a.ts'],
+    ['- Créer `src/a.ts`', 'src/a.ts'],
+    ['- Gemfile', 'Gemfile'],
+    ['- Jenkinsfile', 'Jenkinsfile'],
+    ['- CODEOWNERS', 'CODEOWNERS'],
+  ])('%s est lu sans perdre la suite', (l, path) => {
+    expect(files(`${l}\n- src/z.ts`)).toEqual([path, 'src/z.ts'])
+  })
+
+  it('un champ connu en puce termine toujours la liste', () => {
+    expect(files('- a.ts\n- Done when: src/b.test.ts passe')).toEqual(['a.ts'])
   })
 
   it('saute les lignes vides avant la première puce', () => {
@@ -81,6 +103,25 @@ describe('ensureConstitutionFlags — lignes anglaises', () => {
     expect(out.match(/Données persistantes/g)).toHaveLength(1)
     expect(out.match(/API exposée/g)).toHaveLength(1)
     expect(flags(out)).toEqual({ hasData: false, hasApi: false })
+  })
+})
+
+describe('ensureConstitutionFlags — prose conservée', () => {
+  it.each([
+    '- Sauvegarde des données persistantes : chaque nuit',
+    '- Données persistantes : chiffrées au repos',
+    '- Toute API exposée : authentifiée',
+    '- Backup of persistent data: no downtime allowed',
+  ])('garde « %s »', prose => {
+    const out = ensureConstitutionFlags(`- Données persistantes : oui\n- API exposée : oui\n${prose}`, { hasData: false, hasApi: false })
+    expect(out).toContain(prose)
+    expect(flags(out)).toEqual({ hasData: false, hasApi: false })
+  })
+
+  it('remplace une ligne de drapeau suivie d\'une précision', () => {
+    const out = ensureConstitutionFlags('- Données persistantes : oui (PostgreSQL)\n- API exposée : non.', { hasData: false, hasApi: true })
+    expect(flags(out)).toEqual({ hasData: false, hasApi: true })
+    expect(out).not.toContain('PostgreSQL')
   })
 })
 

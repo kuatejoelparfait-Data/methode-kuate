@@ -10,11 +10,15 @@ export function isPhaseOutput(phase: SpecPhase, filename: string): boolean {
   )
 }
 
-// Une ligne anglaise n'est remplacée que si elle porte une valeur (pas une phrase qui cite le terme).
-const flagLine = (french: string, english: string): RegExp =>
-  new RegExp(`${french}\\s*:|${english}(?:\\*\\*|__)?\\s*:(?:\\*\\*|__)?\\s*(?:yes|no|oui|non)\\b`, 'i')
-const DATA_LINE = flagLine('donn[ée]es persistantes', 'persistent data')
-const API_LINE = flagLine('api expos[ée]e', 'exposed api')
+// Seules les vraies lignes de drapeau : libellé exact et valeur oui/non/yes/no (la prose est conservée).
+const flagLine = (names: string): RegExp =>
+  new RegExp(
+    `^[ \\t]*(?:[-*+][ \\t]+)?(?:\\*\\*|__)?(?:${names})(?:\\*\\*|__)?[ \\t]*:(?:\\*\\*|__)?[ \\t]*(?:\\*\\*|__)?` +
+      `(?:oui|non|yes|no)(?:\\*\\*|__)?[ \\t]*(?:$|[.;,(—–-].*$)`,
+    'i',
+  )
+const DATA_LINE = flagLine('donn[ée]es persistantes|persistent data')
+const API_LINE = flagLine('api expos[ée]e|exposed api')
 
 /** Remplace la première ligne du drapeau par `line` et retire les autres ; l'ajoute s'il n'y en a aucune. */
 function setFlagLine(text: string, pattern: RegExp, line: string, gap: string): string {

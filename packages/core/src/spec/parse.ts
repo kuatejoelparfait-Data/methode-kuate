@@ -29,26 +29,48 @@ export const SECTION_ALIASES: Record<string, string> = {
 const fieldHead = (name: string): string =>
   `^[ \\t]*(?:[-*+][ \\t]+)?(?:\\*\\*|__)?${name}(?:\\*\\*|__)?[ \\t]*:(?:(?:\\*\\*|__)(?=\\s|$))?[ \\t]*`
 
+const ANY_FIELD = new RegExp(fieldHead('(?:covers|depends|files|done when)'), 'i')
 const BULLET = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$/
-/** `Note : x`, `Tests: b.test.ts` : un libellé (sans point ni barre, donc pas un chemin) suivi de « : ». */
-const LABEL = /^[^`/\\.:]{1,40}:(?:\s|$)/
-const BARE_FILES = /^(?:Dockerfile|Makefile|Procfile|LICENSE|README)$/
+/** `Note : x`, `Nouveau: src/a.ts` : un libellé (sans point ni barre) suivi de « : ». */
+const LABEL = /^([^`/\\.:]{1,40}):(?:\s+|$)/
+const BARE_FILES = /^(?:Dockerfile|Makefile|Procfile|Gemfile|Jenkinsfile|CODEOWNERS|LICENSE|README)$/
+const EXTENSION = /\.(?=\d*[A-Za-z])[A-Za-z0-9]{1,10}$/
 
-/** Retire la ponctuation finale et le gras entourant un mot. */
+/** Retire la ponctuation finale, le gras et les backticks entourant un mot. */
 const unwrap = (word: string): string =>
-  word.replace(/[,;:.]+$/, '').replace(/^(\*\*|__)(.*)\1$/, '$2').replace(/[,;:.]+$/, '')
+  word.replace(/[,;:.]+$/, '').replace(/^(\*\*|__|`)(.*)\1$/, '$2').replace(/[,;:.]+$/, '')
 
 const isPath = (word: string): boolean =>
-  /[/\\]|\.[A-Za-z0-9]{1,10}$|^\.[\w-]/.test(word) || BARE_FILES.test(word)
+  !/^(?:e\.g|i\.e)$/i.test(word) && (/[/\\]/.test(word) || EXTENSION.test(word) || /^\.[\w-]/.test(word) || BARE_FILES.test(word))
 
-/** Chemin(s) d'une puce : une liste séparée par des virgules, sinon le premier mot (le reste est une description). */
+/**
+ * Premier chemin d'un texte, en ignorant les mots qui le précèdent (« Créer src/a.ts »).
+ * Un dossier avec espaces est recollé tant que la suite ressemble à un chemin (`/`, extension, majuscule).
+ */
+function firstPath(text: string): string | undefined {
+  const quoted = [...text.matchAll(/`([^`]+)`/g)].map(m => m[1].trim()).find(isPath)
+  if (quoted) return quoted
+  const words = text.split(/\s+/).map(unwrap)
+  const start = words.findIndex(isPath)
+  if (start === -1) return undefined
+  let path = words[start]
+  if (/[/\\]/.test(path)) {
+    for (const word of words.slice(start + 1)) {
+      if (EXTENSION.test(path) || !(/[/\\]/.test(word) || EXTENSION.test(word) || /^[A-Z0-9]/.test(word))) break
+      path = `${path} ${word}`
+    }
+  }
+  return path
+}
+
+/** Chemin(s) d'une puce : la description est écartée, les virgules séparent plusieurs fichiers. */
 function itemPaths(item: string): string[] {
-  const head = item.split(/\s+(?:[—–-]|:)\s+|\s+\(/)[0]
-  const parts = head.split(',').map(p => unwrap(p.trim()).replace(/^`([^`]+)`$/, '$1'))
-  if (parts.every(p => !/\s/.test(p) && isPath(p))) return parts
-  const quoted = /^(?:\*\*|__)?`([^`]+)`/.exec(item)
-  const first = quoted ? quoted[1] : unwrap(item.split(/\s/)[0])
-  return isPath(first) ? [first] : []
+  const plain = item.replace(/\*\*/g, '')
+  const label = LABEL.exec(plain)
+  // « Dockerfile : … » nomme un fichier ; « Nouveau : … » annonce un chemin.
+  const text = label && !isPath(label[1].trim()) ? plain.slice(label[0].length) : plain
+  const head = text.split(/\s+[—–-]\s+|\s*:\s+|\s+\(/)[0]
+  return head.split(',').flatMap(part => firstPath(part) ?? [])
 }
 
 /** Valeur d'un champ sur sa ligne ; à défaut et si `list`, les puces qui suivent. */
@@ -64,10 +86,9 @@ function readField(block: string, name: string, list = false): string {
   for (const line of lines.slice(at + 1)) {
     if (!started && !line.trim()) continue
     const bullet = BULLET.exec(line)
-    if (!bullet) break
+    if (!bullet || ANY_FIELD.test(line)) break
     started = true
     const item = bullet[1].replace(/^\[[ xX]\][ \t]+/, '').trim()
-    if (LABEL.test(item.replace(/\*\*/g, ''))) break
     paths.push(...itemPaths(item))
   }
   return paths.join(', ')
