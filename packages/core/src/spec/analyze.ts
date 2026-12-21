@@ -33,7 +33,17 @@ export const REQUIRED_ARCH_SECTIONS = [
   'Décisions',
 ]
 
-const PLACEHOLDER_WORD = /(?<![\p{L}\p{N}_./:-])(?:TBD|TODO)(?![\p{L}\p{N}_/-])/u
+/** Titres anglais acceptés à la place des titres français exigés. */
+const SECTION_ALIASES: Record<string, string> = {
+  'Structure des dossiers': 'Folder structure',
+  "Variables d'environnement": 'Environment variables',
+  'Décisions': 'Decisions',
+}
+
+const TBD_WORD = /(?<![\p{L}\p{N}_./:-])TBD(?![\p{L}\p{N}_/-])/u
+// « TODO » est aussi un mot courant (liste TODO, statut TODO) : provisoire seulement en tête de ligne.
+const LEADING_TODO = /^TODO(?![\p{L}\p{N}_/-])(?!\s*,)/u
+const LINE_DECORATION = /^\s*(?:(?:#{1,6}|[-*+>]|\d+[.)])\s+)*(?:\[[ xX]\]\s+)?(?:\*\*|__)?/
 
 const blank = (text: string | undefined): boolean => !text || text.trim().length === 0
 
@@ -51,12 +61,13 @@ function isPlaceholderValue(line: string): boolean {
   return only.test(value) || only.test(noBullet)
 }
 
-/** Premier texte provisoire (TBD, TODO, « à définir » seul, ???) hors code, avec sa ligne. */
+/** Premier texte provisoire (TBD, TODO en tête de ligne, « à définir » seul, ???) hors code, avec sa ligne. */
 function findPlaceholder(text: string): { line: number; excerpt: string } | null {
   const lines = maskFences(text).split('\n')
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].replace(/`[^`\n]*`/g, '')
-    if (PLACEHOLDER_WORD.test(line) || line.includes('???') || isPlaceholderValue(line)) {
+    const todo = LEADING_TODO.test(line.replace(LINE_DECORATION, ''))
+    if (todo || TBD_WORD.test(line) || line.includes('???') || isPlaceholderValue(line)) {
       return { line: i + 1, excerpt: lines[i].trim().slice(0, 80) }
     }
   }
@@ -206,7 +217,8 @@ export function analyzeSpecs(files: SpecFiles): SpecAnalysis {
   if (!blank(files.architecture)) {
     const have = new Set(model.archSections.map(s => s.toLowerCase()))
     for (const section of REQUIRED_ARCH_SECTIONS) {
-      if (!have.has(section.toLowerCase())) {
+      const alias = SECTION_ALIASES[section]
+      if (!have.has(section.toLowerCase()) && !(alias && have.has(alias.toLowerCase()))) {
         add('G7', 'error', 'A', SPEC_PATHS.architecture, `Section « ## ${section} » manquante.`)
       }
     }

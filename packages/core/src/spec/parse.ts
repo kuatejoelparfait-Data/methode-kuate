@@ -18,6 +18,30 @@ export function normalizeId(raw: string): string {
 
 const TITLE_SEP = '[—–:-]'
 
+/** Début d'une ligne de champ : `Nom:`, `- Nom:`, `**Nom:**` ou `**Nom**:`. */
+const fieldHead = (name: string): string =>
+  `^[ \\t]*(?:[-*+][ \\t]+)?(?:\\*\\*|__)?${name}(?:\\*\\*|__)?[ \\t]*:(?:(?:\\*\\*|__)(?=\\s|$))?[ \\t]*`
+
+const ANY_FIELD = new RegExp(fieldHead('(?:covers|depends|files|done when)'), 'i')
+const BULLET = /^[ \t]*[-*+][ \t]+(.*)$/
+
+/** Valeur d'un champ sur sa ligne ; à défaut et si `list`, les puces qui suivent. */
+function readField(block: string, name: string, list = false): string {
+  const lines = block.split('\n')
+  const head = new RegExp(fieldHead(name), 'i')
+  const at = lines.findIndex(l => head.test(l))
+  if (at === -1) return ''
+  const inline = lines[at].replace(head, '').trim()
+  if (inline || !list) return inline
+  const items: string[] = []
+  for (const line of lines.slice(at + 1)) {
+    const item = BULLET.exec(line)
+    if (!item || ANY_FIELD.test(line)) break
+    items.push(item[1].trim())
+  }
+  return items.join(', ')
+}
+
 function parseTasks(backlog: string): SpecTask[] {
   const text = stripCodeFences(backlog)
   const heads = [...text.matchAll(/^###\s+(t-\d+)\b(.*)$/gim)]
@@ -26,23 +50,19 @@ function parseTasks(backlog: string): SpecTask[] {
     const end = i + 1 < heads.length ? (heads[i + 1].index as number) : text.length
     const block = text.slice(start, end).trim()
     const rest = /^\s*(\[p\])?\s*(?:[—–:-]\s*)?(.*)$/i.exec(h[2]) as RegExpExecArray
-    const field = (name: string): string => {
-      const m = new RegExp(`^[ \\t]*${name}[ \\t]*:[ \\t]*(.*)$`, 'im').exec(block)
-      return m ? m[1].trim() : ''
-    }
     const ids = (value: string, pattern: string): string[] =>
       [...value.matchAll(new RegExp(pattern, 'gi'))].map(x => normalizeId(x[0]))
     return {
       id: normalizeId(h[1]),
       title: rest[2].trim(),
       parallel: !!rest[1],
-      covers: ids(field('covers'), '(?:us|ac|fr|nfr)-\\d+'),
-      depends: ids(field('depends'), 't-\\d+'),
-      files: field('files')
+      covers: ids(readField(block, 'covers'), '(?:us|ac|fr|nfr)-\\d+'),
+      depends: ids(readField(block, 'depends'), 't-\\d+'),
+      files: readField(block, 'files', true)
         .split(',')
         .map(f => f.trim().replace(/`/g, '').replace(/\\/g, '/'))
         .filter(Boolean),
-      doneWhen: field('done when'),
+      doneWhen: readField(block, 'done when'),
       block,
     }
   })
@@ -67,7 +87,14 @@ export function parseSpecs(files: SpecFiles): SpecModel {
     .map(m => m[1])
 
   const constitution = lf(files.constitution)
-  const flag = (re: RegExp): boolean => (re.exec(constitution)?.[1] ?? '').toLowerCase() === 'oui'
+  // La ligne française, celle qu'écrit `ensureConstitutionFlags`, l'emporte sur l'anglaise.
+  const flag = (...names: string[]): boolean => {
+    for (const name of names) {
+      const m = new RegExp(`${name}(?:\\*\\*)?\\s*:(?:\\*\\*)?\\s*(oui|non|yes|no)\\b`, 'i').exec(constitution)
+      if (m) return /^(?:oui|yes)$/i.test(m[1])
+    }
+    return false
+  }
 
   return {
     stories,
@@ -76,8 +103,8 @@ export function parseSpecs(files: SpecFiles): SpecModel {
     tasks: parseTasks(files.backlog ?? ''),
     archSections,
     flags: {
-      hasData: flag(/donn[ée]es persistantes\s*:\s*(oui|non)/i),
-      hasApi: flag(/api expos[ée]e\s*:\s*(oui|non)/i),
+      hasData: flag('donn[ée]es persistantes', 'persistent data'),
+      hasApi: flag('api expos[ée]e', 'exposed api'),
     },
   }
 }
