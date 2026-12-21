@@ -8,6 +8,7 @@ import {
   computeCycleStatus,
   changedUpstream,
   SPEC_PATHS,
+  setPhaseOverride,
 } from '@methode-kuate/core'
 import type { AiConfig } from '@methode-kuate/core'
 import { runSpecPhase } from './spec-flow.js'
@@ -121,6 +122,121 @@ describe('spec : propagation des changements amont', () => {
     expect(calls.find(c => c.stream)!.prompt).toContain('écran ZEBRA')
   })
 
+  const writeArchitecture = async () => {
+    const files = completeFiles()
+    await fs.outputFile(abs('.kuate/agents/architecte-solution.md'), 'Tu es architecte.')
+    await fs.outputFile(abs(SPEC_PATHS.architecture), files.architecture!)
+    await fs.outputFile(abs(SPEC_PATHS.dataModel), files.dataModel!)
+    await fs.outputFile(abs('docs/contracts/invoices.md'), files.contracts['docs/contracts/invoices.md'])
+  }
+  const age = async (rel: string, seconds: number) => {
+    const t = new Date(Date.now() - seconds * 1000)
+    await fs.utimes(abs(rel), t, t)
+  }
+  /** Projet existant, sans instantané, où la date dit que U est périmée. */
+  const legacyStaleU = async () => {
+    await age(SPEC_PATHS.backlog, 300)
+    await age(SPEC_PATHS.specs, 10)
+    expect((await statusOf('U')).status).toBe('stale')
+  }
+  const leadCalls = () => calls.filter(c => c.stream)
+
+  it('après U, A reçoit le changement, puis plus rien n\'est périmé', async () => {
+    await writeArchitecture()
+    await runSpecPhase(cwd, 'U', config)
+    await runSpecPhase(cwd, 'A', config)
+    await edit(SPEC_PATHS.specs, 'tableau de bord', 'écran ZEBRA')
+
+    await specRunCommand(cwd)
+    calls.length = 0
+    await specRunCommand(cwd)
+
+    expect(leadCalls()).toHaveLength(1)
+    expect(leadCalls()[0].prompt).toContain('écran ZEBRA')
+    expect(leadCalls()[0].prompt).toContain('tableau de bord')
+    for (const ph of ['K', 'U', 'A']) expect((await statusOf(ph)).status).toBe('done')
+    calls.length = 0
+    await specRunCommand(cwd)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('projet sans instantané : kuate spec choisit la phase périmée par la date et appelle l\'agent', async () => {
+    await legacyStaleU()
+
+    await specRunCommand(cwd)
+
+    expect(output()).toContain('Phase U — spécification')
+    expect(leadCalls()).toHaveLength(1)
+    expect(leadCalls()[0].prompt).toContain('## Documents amont actuels')
+    expect(leadCalls()[0].prompt).toContain('tableau de bord')
+    expect(leadCalls()[0].prompt).toContain('Aucune version précédente')
+    expect(leadCalls()[0].prompt).toContain('ne produis aucun bloc')
+    expect((await statusOf('U')).status).toBe('done')
+    expect(await changedUpstream(cwd, 'U')).toEqual([])
+  })
+
+  it('projet sans instantané : --phase U appelle aussi l\'agent', async () => {
+    await legacyStaleU()
+
+    await runSpecPhase(cwd, 'U', config)
+
+    expect(leadCalls()).toHaveLength(1)
+  })
+
+  it('avec des remarques à traiter, pas de consigne « ne produis aucun bloc »', async () => {
+    await runSpecPhase(cwd, 'U', config)
+    await edit(SPEC_PATHS.specs, 'tableau de bord', 'écran ZEBRA')
+    review = () => json('{"issues": [{"severity": "major", "problem": "p", "suggestion": "s"}]}')
+    calls.length = 0
+
+    await runSpecPhase(cwd, 'U', config)
+
+    expect(leadCalls()[0].prompt).not.toContain('ne produis aucun bloc')
+  })
+
+  it('révision avec un bloc non refermé : rien n\'est enregistré comme à jour', async () => {
+    await runSpecPhase(cwd, 'U', config)
+    await edit(SPEC_PATHS.specs, 'tableau de bord', 'écran ZEBRA')
+    lead = () => stream('`````markdown\n// docs/backlog.md\n# Backlog')
+
+    const { gatePassed } = await runSpecPhase(cwd, 'U', config)
+
+    expect(gatePassed).toBe(false)
+    expect(process.exitCode).toBe(1)
+    expect(await changedUpstream(cwd, 'U')).toHaveLength(1)
+    expect(output()).toContain('Réponse de révision incomplète')
+    expect(output()).not.toContain("rien n'a été écrit")
+  })
+
+  it('tous les relecteurs en échec : traité comme une relecture coupée', async () => {
+    await runSpecPhase(cwd, 'U', config)
+    await edit(SPEC_PATHS.specs, 'tableau de bord', 'écran ZEBRA')
+    review = () => new Response('panne', { status: 500 })
+
+    const { gatePassed } = await runSpecPhase(cwd, 'U', config)
+
+    expect(gatePassed).toBe(false)
+    expect(process.exitCode).toBe(1)
+    expect(await changedUpstream(cwd, 'U')).toHaveLength(1)
+    expect(output()).toContain('Relecture incomplète')
+  })
+
+  it.each(['validated', 'skipped'] as const)('phase %s : jamais choisie par kuate spec, --phase reste possible', async override => {
+    await runSpecPhase(cwd, 'U', config)
+    await edit(SPEC_PATHS.specs, 'tableau de bord', 'écran ZEBRA')
+    await setPhaseOverride(cwd, 'U', override)
+    await setPhaseOverride(cwd, 'A', 'skipped')
+    calls.length = 0
+
+    await specRunCommand(cwd)
+    expect(calls).toHaveLength(0)
+    expect(output()).toContain('--phase U')
+    expect(output()).not.toContain('porte passée pour K, U et A')
+
+    await specRunCommand(cwd, { phase: 'U' })
+    expect(leadCalls()).toHaveLength(1)
+  })
+
   it('les documents amont ne sont plus coupés à 12 000 caractères, avertissement au-delà de 100 000', async () => {
     await fs.appendFile(abs(SPEC_PATHS.constitution), `\n${'règle détaillée. '.repeat(7000)}\nFIN-CONSTITUTION\n`)
 
@@ -142,6 +258,7 @@ describe('spec : propagation des changements amont', () => {
 
     expect(await changedUpstream(cwd, 'U')).toHaveLength(1)
     expect((await statusOf('U')).status).toBe('stale')
+    expect(process.exitCode).toBe(1)
   })
 
   it('un document amont modifié pendant la phase reste à répercuter', async () => {
@@ -156,6 +273,7 @@ describe('spec : propagation des changements amont', () => {
 
     expect((await statusOf('U')).status).toBe('stale')
     expect(output()).toContain('relancez kuate spec')
+    expect(process.exitCode).toBe(1)
   })
 
   it.each([

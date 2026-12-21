@@ -79,6 +79,18 @@ describe('cycle KUATE', () => {
     expect(issues).toContain('Phase K périmée : ses documents amont ont été modifiés.')
   })
 
+  it('validée dont les documents amont ont changé : signalée, pas périmée', async () => {
+    await write('docs/specs.md', 300)
+    await write('docs/backlog.md', 200)
+    await saveSnapshot(cwd, 'U')
+    await setPhaseOverride(cwd, 'U', 'validated')
+    expect((await computeCycleStatus(cwd)).issues).toEqual([])
+
+    await fs.outputFile(path.join(cwd, 'docs/specs.md'), '# autre texte\n')
+    expect((await statusOf('U')).status).toBe('validated')
+    expect((await computeCycleStatus(cwd)).issues).toContain('Phase U validée, mais ses documents amont ont changé.')
+  })
+
   it('validée : jamais périmée', async () => {
     await write('docs/backlog.md', 300)
     await write('docs/specs.md', 10)

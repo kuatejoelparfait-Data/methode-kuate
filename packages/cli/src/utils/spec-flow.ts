@@ -28,6 +28,7 @@ import {
   upstreamText,
   changedUpstream,
   saveSnapshot,
+  computeCycleStatus,
   IncompleteResponseError,
 } from '@methode-kuate/core'
 import type { AiConfig, SpecFiles, SpecPhase, SpecReviewIssue } from '@methode-kuate/core'
@@ -72,8 +73,15 @@ function priorDocs(files: SpecFiles, phase: SpecPhase): string {
     .join('\n\n')
 }
 
-/** Enregistre les fichiers de la sortie d'un agent : seulement les sorties attendues de la phase, sous docs/. */
-export async function savePhaseOutputs(cwd: string, phase: SpecPhase, content: string): Promise<string[]> {
+/**
+ * Enregistre les fichiers de la sortie d'un agent : seulement les sorties attendues de la phase, sous docs/.
+ * `incomplete` : un bloc de la réponse n'était pas refermé, il a été ignoré.
+ */
+export async function savePhaseOutputs(
+  cwd: string,
+  phase: SpecPhase,
+  content: string,
+): Promise<{ saved: string[]; incomplete: boolean }> {
   const extracted = extractDocFiles(content)
   for (const w of extracted.warnings) console.log(chalk.yellow(`    ${w}`))
   const files = extracted.files.flatMap(file => {
@@ -81,7 +89,7 @@ export async function savePhaseOutputs(cwd: string, phase: SpecPhase, content: s
     if (kept.length === 0) console.log(chalk.yellow(`    ignoré (hors des sorties attendues de la phase ${phase}) : ${file.filename}`))
     return kept
   })
-  return saveProposed(cwd, files)
+  return { saved: await saveProposed(cwd, files), incomplete: extracted.warnings.length > 0 }
 }
 
 async function readDocs(cwd: string, rels: string[]): Promise<string> {
@@ -218,7 +226,11 @@ export async function runSpecPhase(cwd: string, phase: SpecPhase, aiConfig: AiCo
 
   // Documents amont tels qu'ils sont lus maintenant : ce sont eux que la phase aura vus.
   const upstream = priorDocs(files, phase)
-  const changes = revise ? await changedUpstream(cwd, phase) ?? [] : []
+  const previous = revise ? await changedUpstream(cwd, phase) : []
+  // Sans instantané, la date reste la règle : une phase périmée doit passer par l'agent principal.
+  const dateStale = previous === null
+    && (await computeCycleStatus(cwd)).phases.some(s => s.phase === phase && s.status === 'stale')
+  const changes = previous ?? []
   const size = upstream.length + (present.length > 0 && revise ? (await readDocs(cwd, present)).length : 0)
   if (size > LARGE_DOCS_CHARS) {
     p.log.warn(`Documents volumineux (${size} caractères) : ils sont envoyés entiers, l'appel peut être lent, coûteux ou dépasser la limite du modèle.`)
@@ -239,7 +251,7 @@ export async function runSpecPhase(cwd: string, phase: SpecPhase, aiConfig: AiCo
       aiConfig,
     })
     if (authored === null) return { gatePassed: false }
-    saved = await savePhaseOutputs(cwd, phase, authored)
+    saved = (await savePhaseOutputs(cwd, phase, authored)).saved
     if (saved.length === 0) {
       console.error(chalk.red(`  Aucun fichier attendu détecté dans la réponse de ${lead} (sorties : docs/…). Relancez kuate spec.`))
       process.exitCode = 1
@@ -251,6 +263,8 @@ export async function runSpecPhase(cwd: string, phase: SpecPhase, aiConfig: AiCo
   stepTitle('2/5 Relecture', reviewers.join(', '))
   const issues: SpecReviewIssue[] = []
   let cutReview = false
+  let attempted = 0
+  let failed = 0
   for (const reviewer of reviewers) {
     const reviewerPrompt = await loadAgentPrompt(cwd, reviewer)
     if (!reviewerPrompt) {
@@ -259,6 +273,7 @@ export async function runSpecPhase(cwd: string, phase: SpecPhase, aiConfig: AiCo
     }
     const spin = p.spinner()
     spin.start(`Relecture par ${reviewer}…`)
+    attempted++
     try {
       const current = await readDocs(cwd, saved)
       const doc = upstream
@@ -268,10 +283,13 @@ export async function runSpecPhase(cwd: string, phase: SpecPhase, aiConfig: AiCo
       issues.push(...found)
       spin.stop(`${reviewer} : ${found.length} remarque(s)`)
     } catch (err) {
+      failed++
       if (err instanceof IncompleteResponseError) cutReview = true
       spin.stop(chalk.yellow(`${reviewer} : relecture impossible (${failureMessage(err, written)})`))
     }
   }
+
+  if (attempted > 0 && failed === attempted) cutReview = true
 
   if (revise) {
     // En révision, les erreurs de la porte sont aussi à traiter (sauf les marqueurs : réservés à la clarification).
@@ -284,20 +302,22 @@ export async function runSpecPhase(cwd: string, phase: SpecPhase, aiConfig: AiCo
     })))
   }
 
-  if (issues.length > 0 || changes.length > 0) {
+  let cutRevision = false
+  if (issues.length > 0 || changes.length > 0 || dateStale) {
     printIssues(issues)
     if (changes.length > 0) console.log(chalk.dim(`      Documents amont modifiés : ${changes.map(c => c.file).join(', ')}`))
     stepTitle('3/5 Révision', lead)
     console.log()
     const revised = await callAgent({
       agentId: lead,
-      task: buildRevisionTask(phase, await readDocs(cwd, saved), issues, files.clarifications, upstream, changes),
+      task: buildRevisionTask(phase, await readDocs(cwd, saved), issues, files.clarifications, upstream, changes, dateStale),
       cwd,
       aiConfig,
     }, written)
     if (revised === null) return { gatePassed: false }
     const again = await savePhaseOutputs(cwd, phase, revised)
-    saved = [...new Set([...saved, ...again])]
+    cutRevision = again.incomplete
+    saved = [...new Set([...saved, ...again.saved])]
   } else {
     stepTitle('3/5 Révision', 'aucune remarque ni changement amont : ignorée')
   }
@@ -317,9 +337,11 @@ export async function runSpecPhase(cwd: string, phase: SpecPhase, aiConfig: AiCo
     ? chalk.green(`  Phase ${phase} complète.`)
     : chalk.yellow(`  ${errors.length} erreur(s) : corrigez puis relancez kuate spec (ou kuate spec clarify).`))
 
-  // Une relecture coupée : la phase n'est ni enregistrée comme à jour ni notée dans l'historique.
-  if (cutReview) {
-    console.log(chalk.yellow("  Relecture incomplète : la phase n'est pas enregistrée comme à jour, relancez kuate spec."))
+  // Relecture ou révision incomplète : la phase n'est ni enregistrée comme à jour ni notée dans l'historique.
+  if (cutReview || cutRevision) {
+    const what = cutReview ? 'Relecture incomplète' : 'Réponse de révision incomplète (bloc non fermé)'
+    console.log(chalk.yellow(`  ${what} : la phase n'est pas enregistrée comme à jour, relancez kuate spec.`))
+    process.exitCode = 1
     return { gatePassed: false }
   }
   if (errors.length === 0) {
@@ -327,6 +349,7 @@ export async function runSpecPhase(cwd: string, phase: SpecPhase, aiConfig: AiCo
     if ((await changedUpstream(cwd, phase))?.length) {
       console.log(chalk.yellow('  Des documents amont ont changé pendant la phase : relancez kuate spec pour les répercuter.'))
       await recordHistory(cwd, { agentId: lead, task: `Spécification phase ${phase}`, phase })
+      process.exitCode = 1
       return { gatePassed: false }
     }
   }

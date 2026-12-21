@@ -247,6 +247,11 @@ export async function computeCycleStatus(cwd: string, stateArg?: CycleState): Pr
       issues.push(`Phase ${ps.phase} (${ps.artifact}) présente alors que la phase ${missing.phase} (${missing.name}) n'a pas été faite.`)
     }
   })
+  phases.forEach((ps, i) => {
+    if (ps.status === 'validated' && changes[i]?.length) {
+      issues.push(`Phase ${ps.phase} validée, mais ses documents amont ont changé.`)
+    }
+  })
   for (const ps of phases) {
     if (ps.status === 'stale' && ps.staleBecause) {
       issues.push(ps.staleBecause === ps.phase

@@ -18,6 +18,7 @@ import {
   writeOwned,
   writeStories,
   changedUpstream,
+  computeCycleStatus,
 } from '@methode-kuate/core'
 import type { ExportTarget, SpecAnalysis, SpecPhase } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
@@ -192,6 +193,7 @@ export async function specRunCommand(cwd: string, opts: AiSelectOptions & { phas
   const phases: SpecPhase[] = ['K', 'U', 'A']
 
   let phase: SpecPhase | undefined
+  const ignored: SpecPhase[] = []
   if (opts.phase) {
     const wanted = opts.phase.toUpperCase() as SpecPhase
     if (!phases.includes(wanted)) {
@@ -202,13 +204,26 @@ export async function specRunCommand(cwd: string, opts: AiSelectOptions & { phas
     phase = wanted
   } else {
     const analysis = analyzeSpecs(await readSpecFiles(cwd))
-    // Première phase avec des erreurs de porte ou dont les documents amont ont changé.
+    const cycle = await computeCycleStatus(cwd)
+    // Première phase avec des erreurs de porte ou périmée (contenu amont, ou date sans instantané).
     for (const ph of phases) {
-      if (issuesForPhase(analysis, ph).some(i => i.severity === 'error') || (await changedUpstream(cwd, ph))?.length) {
-        phase = ph
-        break
+      const status = cycle.phases.find(s => s.phase === ph)?.status
+      const changes = await changedUpstream(cwd, ph)
+      const due = issuesForPhase(analysis, ph).some(i => i.severity === 'error')
+        || (changes ? changes.length > 0 : status === 'stale')
+      if (!due) continue
+      if (status === 'validated' || status === 'skipped') {
+        ignored.push(ph)
+        console.log(chalk.yellow(`  Phase ${ph} ${status === 'validated' ? 'validée' : 'sautée'} dans kuate cycle : non traitée bien qu'elle soit à revoir (kuate spec --phase ${ph}).`))
+        continue
       }
+      phase = ph
+      break
     }
+  }
+  if (!phase && ignored.length > 0) {
+    console.log(chalk.dim('  Aucune autre phase à traiter.'))
+    return
   }
   if (!phase) {
     console.log(chalk.green('  Paquet de specs complet : porte passée pour K, U et A.'))
