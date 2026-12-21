@@ -459,7 +459,7 @@ L'export met à jour `IMPLEMENT.md` et, dans `CLAUDE.md`, seulement le bloc plac
 | `Erreur IA : … 401 …` | Clé refusée par le fournisseur | `kuate config ai` → modifier la clé, puis la tester |
 | `Passation refusée : N erreur(s)…` | La porte n'est pas passée | Corrigez les erreurs listées, relancez `kuate spec analyze` |
 | `[G9] Ligne N : « … » ressemble à une définition d'identifiant mais n'a pas le format attendu` | Une story, un critère ou une tâche n'est pas écrit au bon format | Corrigez la ligne : `### US-003 — Titre`, `- AC-004 (US-003) : …`, `### T-004 — Titre` |
-| `[G1] … à la ligne N` | Un `TBD`, un `TODO` (seul ou suivi de « : »), « à définir » ou `???` reste dans le document | Remplacez-le par la vraie valeur, ou `kuate spec clarify` pour un marqueur `[NEEDS CLARIFICATION]` |
+| `[G1] … à la ligne N` | Un `TBD`, un `TODO` (en début de ligne, seul ou suivi de « : »), « à définir » ou `???` reste dans le document | Remplacez-le par la vraie valeur, ou `kuate spec clarify` pour un marqueur `[NEEDS CLARIFICATION]` |
 | `[G7] Section « ## Décisions » manquante` | Le document d'architecture est incomplet (réponse IA coupée) | `kuate spec --phase A` → « Réviser » |
 | `Aucun fichier attendu détecté dans la réponse` | L'IA n'a pas renvoyé le fichier au format demandé | Relancez la commande indiquée par le message (c'est ponctuel) |
 
