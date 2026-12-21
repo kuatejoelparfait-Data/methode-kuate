@@ -14,7 +14,6 @@ import {
   recordHistory,
   generateNextSuggestions,
   runAgent,
-  detectFilesInOutput,
   PROVIDER_LABELS,
 } from '@methode-kuate/core'
 import { AGENTS_DEV } from '@methode-kuate/agents-dev'
@@ -23,7 +22,7 @@ import { AGENTS_CONTENT } from '@methode-kuate/agents-content'
 import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import type { AgentDefinition } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
-import { existingTargets, saveProposed } from '../utils/save.js'
+import { existingTargets, saveProposed, detectReported } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import { renderTracker } from '../utils/cycle-view.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
@@ -300,7 +299,7 @@ export async function nextCommand(cwd: string, aiOpts: AiSelectOptions = {}): Pr
     })
 
     // Fichiers détectés
-    const files = detectFilesInOutput(result.content)
+    const files = detectReported(result.content)
     if (files.length > 0) {
       console.log(chalk.bold(`  ${files.length} fichier(s) généré(s) :`))
       for (const f of files) {

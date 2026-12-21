@@ -2,7 +2,16 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'fs-extra'
-import { existingTargets, saveProposed } from './save.js'
+import { detectReported, existingTargets, saveProposed } from './save.js'
+
+describe('detectReported', () => {
+  it('signale une réponse tronquée', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    expect(detectReported('```ts\n// a.ts\nx')).toEqual([])
+    expect(log.mock.calls.join('\n')).toContain('semble tronquée')
+    log.mockRestore()
+  })
+})
 
 describe('saveProposed', () => {
   let root: string

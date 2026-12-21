@@ -11,7 +11,6 @@ import {
   filterAgentsForMethodology,
   generateNextSuggestions,
   runAgent,
-  detectFilesInOutput,
   writeOwned,
   generateAndSaveAgent,
   readGlobalAiConfig,
@@ -33,7 +32,7 @@ import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import type { KuateConfig, Lang, MethodologyId, DomainId } from '@methode-kuate/core'
 import { initI18n, t } from '../i18n/index.js'
 import { detectSystemLang } from '../utils/lang.js'
-import { saveProposed } from '../utils/save.js'
+import { saveProposed, detectReported } from '../utils/save.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -346,7 +345,7 @@ and recommended KUATE phase breakdown (K/U/A/T/E). Be concrete and actionable.`
           })
           console.log('\n')
 
-          const filesFound = detectFilesInOutput(res.content)
+          const filesFound = detectReported(res.content)
           if (filesFound.length > 0) {
             await saveProposed(cwd, filesFound)
           } else {
@@ -1077,7 +1076,7 @@ Use the project context available.`
     console.log()
 
     // Proposer de sauvegarder les specs
-    const files = detectFilesInOutput(result.content)
+    const files = detectReported(result.content)
     if (files.length > 0) {
       const saveFiles = await p.confirm({
         message: `Sauvegarder ${files.length} fichier(s) de specs dans le projet ?`,
@@ -1202,7 +1201,7 @@ Use the project context available.`
 
       console.log('\n')
 
-      const files = detectFilesInOutput(res.content)
+      const files = detectReported(res.content)
       if (files.length > 0) {
         const sv = await p.confirm({
           message: `Sauvegarder ${files.length} fichier(s) dans le projet ?`,

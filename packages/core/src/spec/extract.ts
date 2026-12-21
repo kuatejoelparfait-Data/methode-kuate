@@ -4,8 +4,9 @@ export interface ExtractedFile {
 }
 
 // Première ligne d'un bloc : chemin du fichier en commentaire (// docs/x.md, # docs/x.md, <!-- docs/x.md -->).
-const PATH_COMMENT = /^\s*(?:\/\/|#|<!--|\/\*)\s*([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\s*(?:-->|\*\/)?\s*$/
-const OPEN_FENCE = /^\s{0,3}(`{3,}|~{3,})(.*)$/
+const PATH_COMMENT = /^\s*(?:\/\/|#|<!--|\/\*)\s*([A-Za-z0-9_./-]+\.[A-Za-z][A-Za-z0-9]*)\s*(?:-->|\*\/)?\s*$/
+// Indentation libre (blocs sous une liste) ; comme en CommonMark, l'info d'une clôture ``` n'a pas de backtick.
+const OPEN_FENCE = /^([ \t]*)(?:(`{3,})([^`]*)|(~{3,})(.*))$/
 
 export interface Fence {
   info: string
@@ -34,8 +35,10 @@ export function parseFences(content: string): { fences: Fence[]; warnings: strin
       i++
       continue
     }
-    const char = open[1][0]
-    const length = open[1].length
+    const marker = open[2] ?? open[4]
+    const char = marker[0]
+    const length = marker.length
+    const indent = new RegExp(`^[ \\t]{0,${open[1].length}}`)
 
     const body: string[] = []
     let j = i + 1
@@ -43,14 +46,14 @@ export function parseFences(content: string): { fences: Fence[]; warnings: strin
     for (; j < lines.length; j++) {
       const t = lines[j].trim()
       if (t.length >= length && t === char.repeat(t.length)) { closed = true; break }
-      body.push(lines[j])
+      body.push(lines[j].replace(indent, ''))
     }
     if (!closed) {
       warnings.push(`Bloc de code non refermé à partir de la ligne ${i + 1} : ignoré.`)
       break
     }
 
-    fences.push({ info: open[2].trim(), body, before })
+    fences.push({ info: (open[3] ?? open[5]).trim(), body, before })
     before = ''
     i = j + 1
   }

@@ -1,7 +1,15 @@
 import path from 'node:path'
 import fs from 'fs-extra'
 import chalk from 'chalk'
-import { resolveSafePath, writeProposed } from '@methode-kuate/core'
+import { detectFilesWithWarnings, resolveSafePath, writeProposed } from '@methode-kuate/core'
+import type { DetectedFile } from '@methode-kuate/core'
+
+/** Fichiers détectés dans une réponse de l'IA, en signalant une réponse tronquée. */
+export function detectReported(content: string): DetectedFile[] {
+  const { files, warnings } = detectFilesWithWarnings(content)
+  for (const w of warnings) console.log(chalk.yellow(`  ⚠ La réponse de l'IA semble tronquée. ${w}`))
+  return files
+}
 
 /** Fichiers proposés qui remplaceraient un fichier du projet (les chemins refusés sont ignorés). */
 export function existingTargets<T extends { filename: string }>(cwd: string, files: T[]): T[] {

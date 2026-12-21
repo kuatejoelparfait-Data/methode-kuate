@@ -7,7 +7,6 @@ import {
   readConfig,
   readGlobalAiConfig,
   runAgent,
-  detectFilesInOutput,
   planProjectTasks,
   reviewCodeOutput,
   PROVIDER_LABELS,
@@ -19,7 +18,7 @@ import { AGENTS_BUSINESS } from '@methode-kuate/agents-business'
 import { AGENTS_CONTENT } from '@methode-kuate/agents-content'
 import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import { initI18n } from '../i18n/index.js'
-import { saveProposed } from '../utils/save.js'
+import { saveProposed, detectReported } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -467,7 +466,7 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
 
       console.log('\n')
 
-      const files = detectFilesInOutput(output)
+      const files = detectReported(output)
       if (files.length > 0) {
         if (autoSave) {
           allGeneratedFiles.push(...await saveProposed(cwd, files))
@@ -617,7 +616,7 @@ async function interactivePhaseLoop(
     console.log()
 
     // File save
-    const detectedFiles = detectFilesInOutput(result.content)
+    const detectedFiles = detectReported(result.content)
     if (detectedFiles.length > 0) {
       const saveFiles = await p.confirm({
         message: `Sauvegarder ${detectedFiles.length} fichier(s) detecte(s) ?`,

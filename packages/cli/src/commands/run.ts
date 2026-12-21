@@ -7,10 +7,9 @@ import {
   readConfig,
   readGlobalAiConfig,
   runAgent,
-  detectFilesInOutput,
 } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
-import { saveProposed } from '../utils/save.js'
+import { saveProposed, detectReported } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -53,7 +52,7 @@ export async function runCommand(cwd: string, agentId: string, task: string, aiO
   console.log()
 
   // Détecter les fichiers dans la réponse
-  const files = detectFilesInOutput(result.content)
+  const files = detectReported(result.content)
 
   if (files.length > 0) {
     console.log(chalk.bold.hex('#FF8C00')(`  ${files.length} fichier(s) détecté(s) dans la réponse :`))

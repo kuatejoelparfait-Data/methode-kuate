@@ -231,39 +231,56 @@ async function streamOpenAI(
 // ── File detection ────────────────────────────────────────────────────────────
 
 // Chemin en commentaire : 1re ligne du bloc, puis (// ou # sans indentation) 2e ou 3e ligne.
-const FIRST_LINE_PATH = /^\s*(?:\/\/|#|<!--|\/\*)\s*([\w./\\-]+\.\w+)\s*(?:-->|\*\/)?\s*$/
-const LATER_LINE_PATH = /^(?:\/\/|#)\s*([\w./\\-]+\.\w+)\s*$/
+const FIRST_LINE_PATH = /^\s*(?:\/\/|#|<!--|\/\*)\s*([\w./\\-]+\.[A-Za-z]\w*)\s*(?:-->|\*\/)?\s*$/
+const LATER_LINE_PATH = /^(?:\/\/|#)\s*([\w./\\-]+\.[A-Za-z]\w*)\s*$/
 // Chemin avant le bloc : titre, ligne en gras, ou chemin seul (éventuellement après « libellé : »).
 const BEFORE_PATHS = [
-  /^#{1,6}\s+(?:.*?[\s`*(])?([\w./\\-]+\.\w+)[`*)]*\s*:?$/,
-  /\*\*`?([\w./\\-]+\.\w+)`?\s*:?\*\*\s*:?$/,
-  /^(?:[-+*]\s+|\d+\.\s+)?(?:.*:[*\s]*)?[`*]*([\w./\\-]+\.\w+)[`*]*\s*:?$/,
+  /^#{1,6}\s+(?:.*?[\s`*(])?([\w./\\-]+\.[A-Za-z]\w*)[`*)]*\s*:?$/,
+  /\*\*`?([\w./\\-]+\.[A-Za-z]\w*)`?\s*:?\*\*\s*:?$/,
+  /^(?:[-+*]\s+|\d+\.\s+)?(?:.*:[*\s]*)?[`*]*([\w./\\-]+\.[A-Za-z]\w*)[`*]*\s*:?$/,
 ]
 
-export function detectFilesInOutput(content: string): DetectedFile[] {
-  const found: (DetectedFile & { rank: number })[] = []
+// Un bloc shell contient des commandes : hors 1re ligne, il ne peut viser qu'un script de son type.
+const SHELL_SCRIPTS: Record<string, RegExp> = {
+  bash: /\.sh$/i, sh: /\.sh$/i, shell: /\.sh$/i, zsh: /\.sh$/i, console: /\.sh$/i,
+  powershell: /\.ps1$/i, ps1: /\.ps1$/i,
+  cmd: /\.(bat|cmd)$/i, bat: /\.(bat|cmd)$/i,
+}
 
-  for (const { info, body, before } of parseFences(content).fences) {
+export function detectFilesInOutput(content: string): DetectedFile[] {
+  return detectFilesWithWarnings(content).files
+}
+
+/** Comme detectFilesInOutput, avec les avertissements de découpage (réponse tronquée). */
+export function detectFilesWithWarnings(content: string): { files: DetectedFile[]; warnings: string[] } {
+  const found: (DetectedFile & { rank: number })[] = []
+  const { fences, warnings } = parseFences(content)
+
+  for (const { info, body, before } of fences) {
     const language = /^\w+/.exec(info)?.[0] ?? 'text'
+    const script = SHELL_SCRIPTS[language.toLowerCase()]
     const add = (rank: number, filename: string, lines: string[]) =>
       found.push({ rank, filename, content: lines.join('\n').trim(), language })
 
     const first = FIRST_LINE_PATH.exec(body[0] ?? '')
     if (first) { add(1, first[1], body.slice(1)); continue }
 
-    const title = BEFORE_PATHS.map(re => re.exec(before)).find(Boolean)
-    if (title) { add(2, title[1], body); continue }
+    const allowed = (name: string) => !script || script.test(name)
+    const at = body.findIndex((line, i) => i > 0 && i < 3 && LATER_LINE_PATH.test(line) && allowed(LATER_LINE_PATH.exec(line)![1]))
+    const later = at > 0 ? LATER_LINE_PATH.exec(body[at])?.[1] : undefined
+    if (later) { add(2, later, body.filter((_, i) => i !== at)); continue }
 
-    const at = body.findIndex((line, i) => i > 0 && i < 3 && LATER_LINE_PATH.test(line))
-    if (at > 0) add(3, LATER_LINE_PATH.exec(body[at])![1], body.filter((_, i) => i !== at))
+    const title = BEFORE_PATHS.map(re => re.exec(before)).find(Boolean)?.[1]
+    if (title && allowed(title)) add(3, title, body)
   }
 
   // Le chemin le plus explicite l'emporte quand deux blocs désignent le même fichier.
   const seen = new Set<string>()
-  return found
+  const files = found
     .sort((a, b) => a.rank - b.rank)
     .filter(f => f.content && !seen.has(f.filename) && seen.add(f.filename))
     .map(({ filename, content, language }) => ({ filename, content, language }))
+  return { files, warnings }
 }
 
 // ── Main runner ───────────────────────────────────────────────────────────────

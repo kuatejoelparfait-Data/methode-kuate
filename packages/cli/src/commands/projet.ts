@@ -24,7 +24,6 @@ import {
   computeCycleStatus,
   recordHistory,
   runAgent,
-  detectFilesInOutput,
   planProjectTasks,
   PROVIDER_LABELS,
   writeManaged,
@@ -36,7 +35,7 @@ import { AGENTS_BUSINESS } from '@methode-kuate/agents-business'
 import { AGENTS_CONTENT } from '@methode-kuate/agents-content'
 import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import { initI18n } from '../i18n/index.js'
-import { saveProposed } from '../utils/save.js'
+import { saveProposed, detectReported } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -579,7 +578,7 @@ async function runPhase(
   console.log('\n')
 
   // Sauvegarder le livrable — chercher dans les blocs de code d'abord
-  const detectedFiles = detectFilesInOutput(output)
+  const detectedFiles = detectReported(output)
   const targetFile = detectedFiles.find(f =>
     f.filename.includes(path.basename(phase.output, '.md')) || f.filename === phase.output
   )
@@ -746,7 +745,7 @@ async function runPhaseT(
 
     console.log('\n')
 
-    const files = detectFilesInOutput(output)
+    const files = detectReported(output)
     const saved = await saveProposed(cwd, files)
     allGeneratedFiles.push(...saved)
 

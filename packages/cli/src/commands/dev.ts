@@ -21,12 +21,11 @@ import {
   readConfig,
   readGlobalAiConfig,
   runAgent,
-  detectFilesInOutput,
   writeOwned,
   PROVIDER_LABELS,
 } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
-import { saveProposed } from '../utils/save.js'
+import { saveProposed, detectReported } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -522,7 +521,7 @@ Un bloc par fichier. Ne génère que les fichiers qui ont besoin d'être corrig�
   console.log('\n')
 
   // Appliquer les corrections
-  const fixedFiles = detectFilesInOutput(fixOutput)
+  const fixedFiles = detectReported(fixOutput)
   if (fixedFiles.length === 0) {
     p.log.warn('Aucun fichier corrige detecte dans la reponse.')
     return false
@@ -667,7 +666,7 @@ async function interactiveDevLoop(
 
       console.log('\n')
 
-      const files = detectFilesInOutput(output)
+      const files = detectReported(output)
       const saved = await saveProposed(cwd, files)
 
       if (saved.length > 0) {
@@ -879,7 +878,7 @@ Un bloc par fichier. Le nom du fichier TOUJOURS en premiere ligne en commentaire
       console.log('\n')
 
       // Sauvegarder les fichiers générés
-      const setupFiles = detectFilesInOutput(setupOutput)
+      const setupFiles = detectReported(setupOutput)
       await saveProposed(cwd, setupFiles)
 
       // Si package.json pas détecté dans les blocs, chercher dans la sortie brute
