@@ -4,6 +4,9 @@ import fs from 'fs-extra'
 import { buildSpecReviewPrompt, parseReviewIssues } from '../spec/format.js'
 import type { SpecReviewIssue } from '../spec/format.js'
 import type { SpecPhase } from '../spec/types.js'
+import { TruncatedResponseError, maxTokensFor } from './limits.js'
+
+export * from './limits.js'
 
 export type AiProvider = 'anthropic' | 'openai'
 
@@ -402,7 +405,7 @@ async function callJsonAnthropic(prompt: string, model: string, apiKey: string):
     },
     body: JSON.stringify({
       model,
-      max_tokens: 4096,
+      max_tokens: maxTokensFor(model),
       messages: [{ role: 'user', content: prompt }],
     }),
   })
@@ -410,7 +413,8 @@ async function callJsonAnthropic(prompt: string, model: string, apiKey: string):
     const err = await response.text()
     throw new Error(`Anthropic API ${response.status}: ${err.slice(0, 200)}`)
   }
-  const data = await response.json() as { content: Array<{ text: string }> }
+  const data = await response.json() as { content: Array<{ text: string }>; stop_reason?: string }
+  if (data.stop_reason === 'max_tokens') throw new TruncatedResponseError(maxTokensFor(model))
   const text = (data.content[0]?.text ?? '').trim()
   return safeParseJson(text)
 }
@@ -424,7 +428,7 @@ async function callJsonOpenAI(prompt: string, model: string, apiKey: string): Pr
     },
     body: JSON.stringify({
       model,
-      max_tokens: 4096,
+      max_tokens: maxTokensFor(model),
       response_format: { type: 'json_object' },
       messages: [{ role: 'user', content: prompt }],
     }),
@@ -433,7 +437,8 @@ async function callJsonOpenAI(prompt: string, model: string, apiKey: string): Pr
     const err = await response.text()
     throw new Error(`OpenAI API ${response.status}: ${err.slice(0, 200)}`)
   }
-  const data = await response.json() as { choices: Array<{ message: { content: string } }> }
+  const data = await response.json() as { choices: Array<{ message: { content: string }; finish_reason?: string }> }
+  if (data.choices[0]?.finish_reason === 'length') throw new TruncatedResponseError(maxTokensFor(model))
   return safeParseJson(data.choices[0]?.message?.content ?? '{}')
 }
 
@@ -645,7 +650,9 @@ export async function reviewCodeOutput(
       issues: r.issues ?? [],
       fixInstructions: r.fixInstructions ?? '',
     }
-  } catch {
+  } catch (err) {
+    // Une revue coupée ne vaut pas approbation
+    if (err instanceof TruncatedResponseError) throw err
     // Review failed → approve by default to not block pipeline
     return { approved: true, issues: [], fixInstructions: '' }
   }

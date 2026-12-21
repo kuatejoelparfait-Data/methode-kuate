@@ -434,6 +434,7 @@ async function autonomousPhaseT(
 
     let output = ''
     let approved = false
+    let failed = false
     let attempts = 0
     const MAX_ATTEMPTS = 2
 
@@ -461,6 +462,7 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
         output = result.content
       } catch (err) {
         console.error(chalk.red(`\n  Erreur agent : ${(err as Error).message}`))
+        failed = true
         break
       }
 
@@ -484,7 +486,14 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
       if (output.length > 100) {
         const reviewSpin = p.spinner()
         reviewSpin.start(`Revue technique (tentative ${attempts + 1}/${MAX_ATTEMPTS})...`)
-        const review = await reviewCodeOutput(output, task.description, aiConfig, config.lang)
+        let review
+        try {
+          review = await reviewCodeOutput(output, task.description, aiConfig, config.lang)
+        } catch (err) {
+          reviewSpin.stop(chalk.red(`Revue impossible : ${(err as Error).message}`))
+          failed = true
+          break
+        }
 
         if (review.approved) {
           reviewSpin.stop(chalk.green('Code valide'))
@@ -508,7 +517,7 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
 
     if (modeChoice === 'supervised' && i < tasks.length - 1) {
       const cont = await p.confirm({
-        message: `Tache ${i + 1} terminee. Continuer vers : "${tasks[i + 1].title}" ?`,
+        message: `Tache ${i + 1} ${failed ? 'en echec' : 'terminee'}. Continuer vers : "${tasks[i + 1].title}" ?`,
         initialValue: true,
       })
       if (p.isCancel(cont) || !cont) {
@@ -517,6 +526,7 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
       }
     }
 
+    if (failed) continue
     await saveMemoryEntry(cwd, task.agentId, `[Phase T] ${task.title} -- termine`)
     tasksDone++
   }

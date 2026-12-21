@@ -364,9 +364,9 @@ export async function nextCommand(cwd: string, aiOpts: AiSelectOptions = {}): Pr
           cycleNow.extra,
         ))
         reSpin.stop(chalk.green(`${suggestions.length} nouvelles suggestions`))
-      } catch {
+      } catch (err) {
         suggestions = suggestions.length > 0 ? suggestions : fallbackSuggestions(cycleNow.status, agentInputs)
-        reSpin.stop(chalk.yellow('Suggestions IA non régénérées — conservation des précédentes ou de secours'))
+        reSpin.stop(chalk.yellow(`Suggestions IA non régénérées (${(err as Error).message}) — conservation des précédentes ou de secours`))
       }
       console.log()
     }

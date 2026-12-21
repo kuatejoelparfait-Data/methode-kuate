@@ -3,6 +3,7 @@ import fs from 'fs-extra'
 import type { AiConfig } from './index.js'
 import { readCycle } from '../cycle/index.js'
 import { parseFences } from '../spec/extract.js'
+import { TruncatedResponseError, maxTokensFor } from './limits.js'
 
 export interface RunAgentOptions {
   agentId: string
@@ -118,7 +119,7 @@ async function streamAnthropic(
     },
     body: JSON.stringify({
       model,
-      max_tokens: 8192,
+      max_tokens: maxTokensFor(model),
       stream: true,
       system,
       messages: [{ role: 'user', content: userMessage }],
@@ -134,6 +135,7 @@ async function streamAnthropic(
   const decoder = new TextDecoder()
   let fullContent = ''
   let buffer = ''
+  let truncated = false
 
   while (true) {
     const { done, value } = await reader.read()
@@ -149,8 +151,9 @@ async function streamAnthropic(
       try {
         const parsed = JSON.parse(data) as {
           type: string
-          delta?: { type: string; text?: string }
+          delta?: { type: string; text?: string; stop_reason?: string }
         }
+        if (parsed.delta?.stop_reason === 'max_tokens') truncated = true
         if (parsed.type === 'content_block_delta' && parsed.delta?.type === 'text_delta') {
           const chunk = parsed.delta.text ?? ''
           fullContent += chunk
@@ -162,6 +165,7 @@ async function streamAnthropic(
     }
   }
 
+  if (truncated) throw new TruncatedResponseError(maxTokensFor(model))
   return fullContent
 }
 
@@ -180,7 +184,7 @@ async function streamOpenAI(
     },
     body: JSON.stringify({
       model,
-      max_tokens: 8192,
+      max_tokens: maxTokensFor(model),
       stream: true,
       messages: [
         { role: 'system', content: system },
@@ -198,6 +202,7 @@ async function streamOpenAI(
   const decoder = new TextDecoder()
   let fullContent = ''
   let buffer = ''
+  let truncated = false
 
   while (true) {
     const { done, value } = await reader.read()
@@ -212,8 +217,9 @@ async function streamOpenAI(
       if (data === '[DONE]') continue
       try {
         const parsed = JSON.parse(data) as {
-          choices?: Array<{ delta?: { content?: string } }>
+          choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>
         }
+        if (parsed.choices?.[0]?.finish_reason === 'length') truncated = true
         const chunk = parsed.choices?.[0]?.delta?.content ?? ''
         if (chunk) {
           fullContent += chunk
@@ -225,6 +231,7 @@ async function streamOpenAI(
     }
   }
 
+  if (truncated) throw new TruncatedResponseError(maxTokensFor(model))
   return fullContent
 }
 
