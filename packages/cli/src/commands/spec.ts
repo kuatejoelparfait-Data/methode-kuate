@@ -16,6 +16,7 @@ import {
   SPEC_PATHS,
   writeManaged,
   writeOwned,
+  writeStories,
 } from '@methode-kuate/core'
 import type { ExportTarget, SpecAnalysis, SpecPhase } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
@@ -88,11 +89,10 @@ export async function specAnalyzeCommand(cwd: string, opts: AiSelectOptions & { 
   if (opts.ai) await reviewWholePack(cwd, await resolveAiConfig(opts))
 }
 
-async function writeStories(cwd: string, stories: Record<string, string>): Promise<void> {
-  await fs.ensureDir(path.join(cwd, SPEC_PATHS.storiesDir))
-  for (const [name, content] of Object.entries(stories)) {
-    await writeOwned(cwd, `${SPEC_PATHS.storiesDir}/${name}`, content)
-  }
+async function writeStoriesAndReport(cwd: string, stories: Record<string, string>): Promise<void> {
+  const { removed } = await writeStories(cwd, stories)
+  if (removed.length === 0) return
+  console.log(chalk.yellow(`  Fiche(s) retirée(s), absente(s) du backlog (sauvegardées dans .kuate/backups/) : ${removed.join(', ')}`))
 }
 
 export async function specStoriesCommand(cwd: string): Promise<void> {
@@ -104,7 +104,7 @@ export async function specStoriesCommand(cwd: string): Promise<void> {
     process.exitCode = 1
     return
   }
-  await writeStories(cwd, stories)
+  await writeStoriesAndReport(cwd, stories)
   console.log(chalk.green(`  ${names.length} fichier(s) de tâche écrit(s) dans ${SPEC_PATHS.storiesDir}/`))
 }
 
@@ -126,7 +126,7 @@ export async function specExportCommand(cwd: string, opts: { target: ExportTarge
   if (errors.length > 0) console.log(chalk.yellow(`  --force : export malgré ${errors.length} erreur(s).`))
 
   const stories = buildStoryFiles(files)
-  await writeStories(cwd, stories)
+  await writeStoriesAndReport(cwd, stories)
   const instructionsFile = EXPORT_FILES[opts.target]
   // Les règles Cursor (.mdc) appartiennent à KUATE et commencent par leur frontmatter : pas de bloc.
   const writeInstructions = opts.target === 'cursor' ? writeOwned : writeManaged
