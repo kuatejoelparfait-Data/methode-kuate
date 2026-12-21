@@ -319,7 +319,9 @@ export async function nextCommand(cwd: string, aiOpts: AiSelectOptions = {}): Pr
         initialValue: true,
       })
       if (!p.isCancel(saveFiles) && saveFiles) {
-        await recordSnapshots(cwd, await saveProposed(cwd, files), result.content, seen)
+        const agentPhase = installedAgents.find(a => a.id === agentId)?.phase
+        const regenerated = (['K', 'U', 'A'] as const).filter(s => s === agentPhase)
+        await recordSnapshots(cwd, await saveProposed(cwd, files), result.content, seen, regenerated)
         console.log()
       }
     }

@@ -595,7 +595,8 @@ async function runPhase(
 
   // Sauvegarder aussi les autres fichiers détectés
   const others = await saveProposed(cwd, detectedFiles.filter(f => f !== targetFile))
-  await recordSnapshots(cwd, [...delivered, ...others], output, seen)
+  const regenerated = (['K', 'U', 'A'] as const).filter(s => s === phase.id && delivered.includes(phase.output))
+  await recordSnapshots(cwd, [...delivered, ...others], output, seen, regenerated)
 
   await logMemory(cwd, phase.id, `Phase ${phase.id} (${phase.name}) : ${phase.output} genere par ${agentId}.`)
 

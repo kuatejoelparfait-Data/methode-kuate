@@ -643,7 +643,8 @@ async function interactivePhaseLoop(
         initialValue: true,
       })
       if (!p.isCancel(saveFiles) && saveFiles) {
-        await recordSnapshots(cwd, await saveProposed(cwd, detectedFiles), result.content, seen)
+        const regenerated = (['K', 'U', 'A'] as const).filter(s => s === phase)
+        await recordSnapshots(cwd, await saveProposed(cwd, detectedFiles), result.content, seen, regenerated)
         console.log()
       }
     }

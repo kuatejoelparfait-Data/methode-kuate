@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'fs-extra'
-import { detectReported, existingTargets, saveProposed } from './save.js'
+import { saveSnapshot, changedUpstream, readSpecFiles } from '@methode-kuate/core'
+import { detectReported, existingTargets, saveProposed, recordSnapshots } from './save.js'
 
 describe('detectReported', () => {
   it('signale une réponse tronquée', () => {
@@ -61,3 +62,40 @@ describe('saveProposed', () => {
     expect(lines.join('\n')).toContain("erreur d'écriture : dossier")
   })
 })
+
+describe('recordSnapshots', () => {
+  let cwd: string
+  const doc = 'docs/architecture.md'
+  const answer = '`````markdown\n// docs/architecture.md\n# Archi\n`````\n'
+  const changed = async () => (await changedUpstream(cwd, 'A'))!.map(c => c.file)
+
+  /** Instantané de A pris, puis constitution modifiée ; l'agent récrit ensuite le même document. */
+  const rewrite = async (regenerated?: ['A']) => {
+    await saveSnapshot(cwd, 'A')
+    await fs.outputFile(path.join(cwd, 'docs', 'constitution.md'), 'nouvelle règle')
+    const saved = await saveProposed(cwd, [{ filename: doc, content: '# Archi' }])
+    await recordSnapshots(cwd, saved, answer, await readSpecFiles(cwd), regenerated)
+  }
+
+  beforeEach(async () => {
+    cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'kuate-snap-'))
+    await fs.outputFile(path.join(cwd, doc), '# Archi')
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+  })
+
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    await fs.remove(cwd)
+  })
+
+  it("un document récrit au passage n'absorbe pas les changements amont", async () => {
+    await rewrite()
+    expect(await changed()).toEqual(['docs/constitution.md'])
+  })
+
+  it('une phase régénérée volontairement redevient à jour', async () => {
+    await rewrite(['A'])
+    expect(await changed()).toEqual([])
+  })
+})
+
