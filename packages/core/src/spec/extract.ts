@@ -8,6 +8,21 @@ const PATH_COMMENT = /^\s*(?:\/\/|#|<!--|\/\*)\s*([A-Za-z0-9_./-]+\.[A-Za-z][A-Z
 // Indentation libre (blocs sous une liste) ; comme en CommonMark, l'info d'une clôture ``` n'a pas de backtick.
 const OPEN_FENCE = /^([ \t]*)(?:(`{3,})([^`]*)|(~{3,})(.*))$/
 
+/** Ligne de clôture, et ligne qui ouvre un bloc avec un langage. */
+export const FENCE_LINE = /^\s*(?:`{3,}|~{3,})/
+const OPENING_LINE = /^\s*(?:`{3,}|~{3,})\s*[\w-]/
+
+export const NESTED_WARNING =
+  'Blocs de code imbriqués avec des clôtures de même longueur : un fichier a été perdu ou coupé. Entourez les documents Markdown de 5 backticks.'
+
+/**
+ * Bloc sans langage qui contient « ```lang » puis un chemin : sa clôture ouvrante est en réalité
+ * la fermeture d'un document dont un bloc intérieur a refermé la clôture trop tôt.
+ */
+export function isStrayBlock({ info, body }: Fence, pathLine: RegExp): boolean {
+  return info === '' && body.some((line, i) => i > 0 && OPENING_LINE.test(body[i - 1]) && pathLine.test(line))
+}
+
 export interface Fence {
   info: string
   body: string[]
@@ -64,7 +79,9 @@ export function parseFences(content: string): { fences: Fence[]; warnings: strin
 export function extractDocFiles(content: string): { files: ExtractedFile[]; warnings: string[] } {
   const { fences, warnings } = parseFences(content)
   const files: ExtractedFile[] = []
-  for (const { body } of fences) {
+  for (const fence of fences) {
+    const { body } = fence
+    if (isStrayBlock(fence, PATH_COMMENT) && !warnings.includes(NESTED_WARNING)) warnings.push(NESTED_WARNING)
     const path = PATH_COMMENT.exec(body[0] ?? '')
     if (path) {
       files.push({ filename: path[1], content: `${body.slice(1).join('\n').replace(/^\n+/, '').replace(/\s+$/, '')}\n` })

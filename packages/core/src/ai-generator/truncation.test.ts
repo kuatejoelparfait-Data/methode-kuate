@@ -101,6 +101,32 @@ describe('réponses coupées', () => {
     await expect(promise).rejects.toThrow(detail)
   })
 
+  it.each([
+    ['Anthropic refusal', ANTHROPIC, [textDelta, stopped('refusal')]],
+    ['OpenAI content_filter', OPENAI, [{ choices: [{ delta: { content: 'début' } }] }, { choices: [{ delta: {}, finish_reason: 'content_filter' }] }]],
+  ])('rejette une réponse refusée en flux (%s)', async (_name, config, events) => {
+    stubFetch(() => sse(...events))
+    await expect(run(config)).rejects.toThrow(InterruptedResponseError)
+  })
+
+  it.each([
+    ['Anthropic refusal', ANTHROPIC, { stop_reason: 'refusal', content: [{ type: 'text', text: '{}' }] }],
+    ['OpenAI content_filter', OPENAI, { choices: [{ finish_reason: 'content_filter', message: { content: '{}' } }] }],
+  ])('rejette une réponse JSON refusée (%s)', async (_name, config, body) => {
+    stubFetch(() => Response.json(body))
+    await expect(reviewCodeOutput('code', 'tâche', config)).rejects.toThrow(InterruptedResponseError)
+  })
+
+  it('libère le flux quand son traitement échoue', async () => {
+    const cancel = vi.fn()
+    stubFetch(() => new Response(new ReadableStream({
+      start: c => c.enqueue(new TextEncoder().encode('data: {"type":"error","error":{"message":"Overloaded"}}\n\n')),
+      cancel,
+    })))
+    await expect(run(ANTHROPIC)).rejects.toThrow('Overloaded')
+    expect(cancel).toHaveBeenCalled()
+  })
+
   it('rejette une connexion coupée en cours de flux', async () => {
     stubFetch(() => new Response(new ReadableStream({ pull: c => c.error(new TypeError('terminated')) })))
     await expect(run(ANTHROPIC)).rejects.toThrow(InterruptedResponseError)

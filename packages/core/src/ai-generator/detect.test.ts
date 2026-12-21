@@ -80,3 +80,29 @@ describe('detectFilesInOutput', () => {
     expect(extractDocFiles('```md\n# 2.0\nx\n```').files).toEqual([])
   })
 })
+
+describe('détection : clôtures imbriquées et titres Markdown', () => {
+  const names = (text: string) => detectFilesWithWarnings(text).files.map(f => f.filename)
+
+  it('un README à clôtures imbriquées ne corrompt pas le fichier suivant', () => {
+    const { files, warnings } = detectFilesWithWarnings([
+      '```markdown', '// README.md', '# Demo', '```bash', 'npm i', '```', '```', '',
+      '```ts', '// src/a.ts', 'export const a = 1', '```',
+    ].join('\n'))
+    expect(files.every(f => !f.content.includes('```ts'))).toBe(true)
+    expect(warnings.join('\n')).toContain('5 backticks')
+    expect(warnings.join('\n')).not.toContain('non refermé')
+  })
+
+  it.each(['# Next.js', '# Node.js'])("le titre « %s » d'un bloc Markdown n'est pas un chemin", heading => {
+    expect(names(`\`\`\`\`\`markdown\n${heading}\n\ntexte\n\`\`\`\`\``)).toEqual([])
+    expect(names(`### docs/guide.md\n\`\`\`\`\`md\n${heading}\n\ntexte\n\`\`\`\`\``)).toEqual(['docs/guide.md'])
+    expect(names(`\`\`\`\`\`markdown\n\n${heading}\ntexte\n\`\`\`\`\``)).toEqual([])
+  })
+
+  it('« # chemin » reste un chemin avec un « / », une extension de document ou hors Markdown', () => {
+    expect(names('```markdown\n# docs/a.md\nx\n```')).toEqual(['docs/a.md'])
+    expect(names('```md\n# README.md\nx\n```')).toEqual(['README.md'])
+    expect(names('```python\n# main.py\nx = 1\n```')).toEqual(['main.py'])
+  })
+})

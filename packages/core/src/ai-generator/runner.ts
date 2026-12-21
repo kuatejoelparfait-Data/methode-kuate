@@ -2,8 +2,8 @@ import path from 'node:path'
 import fs from 'fs-extra'
 import type { AiConfig } from './index.js'
 import { readCycle } from '../cycle/index.js'
-import { parseFences } from '../spec/extract.js'
-import { TruncatedResponseError, InterruptedResponseError, maxTokensFor, isCut } from './limits.js'
+import { parseFences, isStrayBlock, FENCE_LINE, NESTED_WARNING } from '../spec/extract.js'
+import { TruncatedResponseError, InterruptedResponseError, maxTokensFor, isCut, isRefused, refusedError } from './limits.js'
 
 export interface RunAgentOptions {
   agentId: string
@@ -110,29 +110,34 @@ async function readSse(response: Response, onData: (payload: unknown) => void): 
   let buffer = ''
   let done = false
 
-  while (!done) {
-    let value: Uint8Array | undefined
-    try {
-      ({ done, value } = await reader.read())
-    } catch (err) {
-      throw new InterruptedResponseError((err as Error).message)
-    }
-    buffer += done ? `${decoder.decode()}\n` : decoder.decode(value, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() ?? ''
-
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue
-      const data = line.slice(6).trim()
-      if (data === '[DONE]') continue
-      let payload: unknown
+  try {
+    while (!done) {
+      let value: Uint8Array | undefined
       try {
-        payload = JSON.parse(data)
-      } catch {
-        continue // ligne SSE non JSON
+        ({ done, value } = await reader.read())
+      } catch (err) {
+        throw new InterruptedResponseError((err as Error).message)
       }
-      onData(payload)
+      buffer += done ? `${decoder.decode()}\n` : decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue
+        const data = line.slice(6).trim()
+        if (data === '[DONE]') continue
+        let payload: unknown
+        try {
+          payload = JSON.parse(data)
+        } catch {
+          continue // ligne SSE non JSON
+        }
+        onData(payload)
+      }
     }
+  } finally {
+    // Libère la connexion, même quand le traitement d'un événement échoue.
+    await reader.cancel().catch(() => undefined)
   }
 }
 
@@ -140,6 +145,7 @@ async function readSse(response: Response, onData: (payload: unknown) => void): 
 function assertComplete(stopReason: string | null, model: string): void {
   if (!stopReason) throw new InterruptedResponseError('fin du flux avant la fin de la réponse')
   if (isCut(stopReason)) throw new TruncatedResponseError(maxTokensFor(model))
+  if (isRefused(stopReason)) throw refusedError(stopReason)
 }
 
 async function streamAnthropic(
@@ -256,6 +262,10 @@ const BEFORE_PATHS = [
   /^(?:[-+*]\s+|\d+\.\s+)?(?:.*:[*\s]*)?[`*]*([\w./\\-]+\.[A-Za-z]\w*)[`*]*\s*:?$/,
 ]
 
+// Dans un bloc Markdown, « # Next.js » est un titre : « # » n'y désigne qu'un chemin avec « / » ou un document.
+const MARKDOWN = /^(?:md|markdown)$/i
+const DOC_NAME = /[/\\]|\.(?:md|markdown|mdx|txt)$/i
+
 // Un bloc shell contient des commandes : hors 1re ligne, il ne peut viser qu'un script de son type.
 const SHELL_SCRIPTS: Record<string, RegExp> = {
   bash: /\.sh$/i, sh: /\.sh$/i, shell: /\.sh$/i, zsh: /\.sh$/i, console: /\.sh$/i,
@@ -267,27 +277,42 @@ export function detectFilesInOutput(content: string): DetectedFile[] {
   return detectFilesWithWarnings(content).files
 }
 
-/** Comme detectFilesInOutput, avec les avertissements de découpage (réponse tronquée). */
+/** Comme detectFilesInOutput, avec les avertissements de découpage (réponse tronquée, blocs imbriqués). */
 export function detectFilesWithWarnings(content: string): { files: DetectedFile[]; warnings: string[] } {
   const found: (DetectedFile & { rank: number })[] = []
   const { fences, warnings } = parseFences(content)
 
-  for (const { info, body, before } of fences) {
+  const nested = () => { if (!warnings.includes(NESTED_WARNING)) warnings.push(NESTED_WARNING) }
+
+  for (const fence of fences) {
+    const { info, body, before } = fence
     const language = /^\w+/.exec(info)?.[0] ?? 'text'
     const script = SHELL_SCRIPTS[language.toLowerCase()]
     const add = (rank: number, filename: string, lines: string[]) =>
       found.push({ rank, filename, content: lines.join('\n').trim(), language })
+    const pathIn = (line: string, pattern: RegExp): string | undefined => {
+      const name = pattern.exec(line)?.[1]
+      const heading = MARKDOWN.test(language) && line.trim().startsWith('#')
+      return name && !(heading && !DOC_NAME.test(name)) ? name : undefined
+    }
 
-    const first = FIRST_LINE_PATH.exec(body[0] ?? '')
-    if (first) { add(1, first[1], body.slice(1)); continue }
+    const first = pathIn(body[0] ?? '', FIRST_LINE_PATH)
+    if (first) { add(1, first, body.slice(1)); continue }
+    if (isStrayBlock(fence, LATER_LINE_PATH)) { nested(); continue }
 
     const allowed = (name: string) => !script || script.test(name)
-    const at = body.findIndex((line, i) => i > 0 && i < 3 && LATER_LINE_PATH.test(line) && allowed(LATER_LINE_PATH.exec(line)![1]))
-    const later = at > 0 ? LATER_LINE_PATH.exec(body[at])?.[1] : undefined
-    if (later) { add(2, later, body.filter((_, i) => i !== at)); continue }
+    let at = body.findIndex((line, i) => {
+      const name = i > 0 && i < 3 ? pathIn(line, LATER_LINE_PATH) : undefined
+      return name !== undefined && allowed(name)
+    })
+    // Après une ligne de clôture, le chemin appartient à un bloc intérieur, pas à celui-ci.
+    const inner = at > 0 && body.slice(0, at).some(line => FENCE_LINE.test(line))
+    if (inner) at = -1
+    if (at > 0) { add(2, pathIn(body[at], LATER_LINE_PATH)!, body.filter((_, i) => i !== at)); continue }
 
     const title = BEFORE_PATHS.map(re => re.exec(before)).find(Boolean)?.[1]
     if (title && allowed(title)) add(3, title, body)
+    else if (inner) nested()
   }
 
   // Le chemin le plus explicite l'emporte quand deux blocs désignent le même fichier.

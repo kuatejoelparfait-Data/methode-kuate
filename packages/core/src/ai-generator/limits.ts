@@ -31,6 +31,15 @@ export function isCut(stopReason: string | null | undefined): boolean {
   return stopReason === 'length' || ANTHROPIC_CUT.includes(stopReason ?? '')
 }
 
+/** Refus du provider (Anthropic `refusal`, OpenAI `content_filter`) : la réponse est inutilisable. */
+export function isRefused(stopReason: string | null | undefined): boolean {
+  return stopReason === 'refusal' || stopReason === 'content_filter'
+}
+
+export function refusedError(stopReason: string | null | undefined): InterruptedResponseError {
+  return new InterruptedResponseError(`réponse refusée par le provider : ${stopReason}`)
+}
+
 export interface AnthropicMessage {
   content: Array<{ type: string; text?: string }>
   stop_reason?: string
@@ -42,6 +51,7 @@ export interface OpenAiCompletion {
 
 function completeText(text: string, stopReason: string | undefined, maxTokens: number): string {
   if (isCut(stopReason)) throw new TruncatedResponseError(maxTokens)
+  if (isRefused(stopReason)) throw refusedError(stopReason)
   if (!text.trim()) throw new InterruptedResponseError('réponse sans texte')
   return text.trim()
 }

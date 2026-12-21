@@ -175,3 +175,19 @@ describe('I4 — la révision d\'un document existant reçoit les décisions dé
     expect(t).toContain('### US-001 — x')
   })
 })
+
+describe('extraction : clôtures imbriquées', () => {
+  it('signale un document dont le bloc a été refermé trop tôt', () => {
+    const { warnings } = extractDocFiles([
+      '```markdown', '// docs/specs.md', '```json', '{}', '```', '```', '',
+      '```markdown', '// docs/constitution.md', 'x', '```',
+    ].join('\n'))
+    expect(warnings.join('\n')).toContain('5 backticks')
+  })
+
+  it('ne signale rien pour des clôtures de 5 backticks', () => {
+    const { files, warnings } = extractDocFiles('`````markdown\n// docs/specs.md\n```json\n// docs/x.md\n```\n`````')
+    expect(files.map(f => f.filename)).toEqual(['docs/specs.md'])
+    expect(warnings).toEqual([])
+  })
+})
