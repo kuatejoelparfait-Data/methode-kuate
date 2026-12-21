@@ -237,6 +237,67 @@ describe('spec : propagation des changements amont', () => {
     expect(leadCalls()).toHaveLength(1)
   })
 
+  const rewrite = (rel: string, tail = '') =>
+    stream(`\`\`\`\`\`markdown\n// ${rel}\n${completeFiles().backlog}\nrévisé\n\`\`\`\`\`\n${tail}`)
+
+  it('sans instantané : une révision de A incomplète laisse A périmée', async () => {
+    await writeArchitecture()
+    await age(SPEC_PATHS.architecture, 300)
+    await age(SPEC_PATHS.specs, 100)
+    await age(SPEC_PATHS.backlog, 100)
+    expect((await statusOf('A')).status).toBe('stale')
+    lead = () => rewrite(SPEC_PATHS.architecture, '\`\`\`\`\`markdown\n// docs/data-model.md\ncoupé')
+
+    await runSpecPhase(cwd, 'A', config)
+
+    expect(await fs.readFile(abs(SPEC_PATHS.architecture), 'utf-8')).toContain('révisé')
+    expect((await statusOf('A')).status).toBe('stale')
+    expect(output()).toContain('relancez kuate spec pour')
+  })
+
+  it.each([
+    ['tous les relecteurs en échec', () => { review = () => new Response('panne', { status: 500 }) }],
+    ['instantané impossible à écrire', () => { fs.outputFileSync(abs('.kuate/snapshots'), 'pas un dossier') }],
+    ['porte en échec', () => { lead = () => stream('`````markdown\n// docs/backlog.md\n# Backlog vide\n`````\n') }],
+  ])('sans instantané, document réécrit, %s : U reste périmée', async (_name, fail) => {
+    await legacyStaleU()
+    lead = () => rewrite(SPEC_PATHS.backlog)
+    fail()
+
+    await runSpecPhase(cwd, 'U', config).catch(() => {})
+
+    expect((await statusOf('U')).status).toBe('stale')
+  })
+
+  it('sans instantané : une phase enregistrée laisse les suivantes à revoir par la date', async () => {
+    await writeArchitecture()
+    await age(SPEC_PATHS.specs, 100)
+    await age(SPEC_PATHS.backlog, 300)
+    await age(SPEC_PATHS.architecture, 50)
+
+    await runSpecPhase(cwd, 'U', config)
+
+    expect((await statusOf('U')).status).toBe('done')
+    expect((await statusOf('A')).status).toBe('stale')
+  })
+
+  it('porte en échec : code de sortie 1', async () => {
+    await edit(SPEC_PATHS.backlog, 'US-002, AC-003', 'US-002')
+
+    const { gatePassed } = await runSpecPhase(cwd, 'U', config)
+
+    expect(gatePassed).toBe(false)
+    expect(process.exitCode).toBe(1)
+  })
+
+  it('relecteurs en échec sur une phase que kuate spec ne reprendra pas : indique --phase', async () => {
+    review = () => new Response('panne', { status: 500 })
+
+    await runSpecPhase(cwd, 'U', config)
+
+    expect(output()).toContain('relancez kuate spec --phase U')
+  })
+
   it('les documents amont ne sont plus coupés à 12 000 caractères, avertissement au-delà de 100 000', async () => {
     await fs.appendFile(abs(SPEC_PATHS.constitution), `\n${'règle détaillée. '.repeat(7000)}\nFIN-CONSTITUTION\n`)
 

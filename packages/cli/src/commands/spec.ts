@@ -17,8 +17,6 @@ import {
   writeManaged,
   writeOwned,
   writeStories,
-  changedUpstream,
-  computeCycleStatus,
 } from '@methode-kuate/core'
 import type { ExportTarget, SpecAnalysis, SpecPhase } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
@@ -32,6 +30,7 @@ import {
   isInteractive,
   reviewWholePack,
   runSpecPhase,
+  specPhaseDue,
   writeWithBackup,
 } from '../utils/spec-flow.js'
 
@@ -203,18 +202,13 @@ export async function specRunCommand(cwd: string, opts: AiSelectOptions & { phas
     }
     phase = wanted
   } else {
-    const analysis = analyzeSpecs(await readSpecFiles(cwd))
-    const cycle = await computeCycleStatus(cwd)
     // Première phase avec des erreurs de porte ou périmée (contenu amont, ou date sans instantané).
     for (const ph of phases) {
-      const status = cycle.phases.find(s => s.phase === ph)?.status
-      const changes = await changedUpstream(cwd, ph)
-      const due = issuesForPhase(analysis, ph).some(i => i.severity === 'error')
-        || (changes ? changes.length > 0 : status === 'stale')
+      const { due, override } = await specPhaseDue(cwd, ph)
       if (!due) continue
-      if (status === 'validated' || status === 'skipped') {
+      if (override) {
         ignored.push(ph)
-        console.log(chalk.yellow(`  Phase ${ph} ${status === 'validated' ? 'validée' : 'sautée'} dans kuate cycle : non traitée bien qu'elle soit à revoir (kuate spec --phase ${ph}).`))
+        console.log(chalk.yellow(`  Phase ${ph} ${override === 'validated' ? 'validée' : 'sautée'} dans kuate cycle : non traitée bien qu'elle soit à revoir (kuate spec --phase ${ph}).`))
         continue
       }
       phase = ph

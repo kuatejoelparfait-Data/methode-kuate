@@ -29,6 +29,8 @@ import {
   changedUpstream,
   saveSnapshot,
   computeCycleStatus,
+  readCycle,
+  PHASE_DOCS,
   IncompleteResponseError,
 } from '@methode-kuate/core'
 import type { AiConfig, SpecFiles, SpecPhase, SpecReviewIssue } from '@methode-kuate/core'
@@ -180,8 +182,62 @@ export async function clarifyAll(cwd: string): Promise<{ resolved: number; remai
   return { resolved, remaining }
 }
 
+/** `kuate spec` doit-il traiter cette phase : porte en échec, ou périmée (contenu amont, ou date sans instantané). */
+export async function specPhaseDue(cwd: string, phase: SpecPhase): Promise<{ due: boolean; override?: 'validated' | 'skipped' }> {
+  const status = (await computeCycleStatus(cwd)).phases.find(s => s.phase === phase)?.status
+  const changes = await changedUpstream(cwd, phase)
+  const errors = issuesForPhase(analyzeSpecs(await readSpecFiles(cwd)), phase).some(i => i.severity === 'error')
+  return {
+    due: errors || (changes ? changes.length > 0 : status === 'stale'),
+    override: status === 'validated' || status === 'skipped' ? status : undefined,
+  }
+}
+
+/** Document daté d'une phase sans instantané que la règle des dates dit périmée, avec ses dates ; sinon null. */
+async function staleByDate(cwd: string, phase: SpecPhase): Promise<{ file: string; atime: Date; mtime: Date } | null> {
+  if (await changedUpstream(cwd, phase) !== null) return null
+  // Les décisions « validée » ou « sautée » ne changent pas les dates : on les ignore ici.
+  const status = await computeCycleStatus(cwd, { ...await readCycle(cwd), overrides: {} })
+  if (!status.phases.some(s => s.phase === phase && s.status === 'stale')) return null
+  const file = path.join(cwd, PHASE_DOCS[phase])
+  const { atime, mtime } = await fs.stat(file)
+  return { file, atime, mtime }
+}
+
+interface PhaseRun {
+  gatePassed: boolean
+  /** L'instantané des documents amont a été enregistré. */
+  recorded?: boolean
+  /** Relecture ou révision incomplète : ce qui manque. */
+  incomplete?: string
+}
+
 /** Boucle d'une phase : rédiger, relire, réviser, clarifier, porte. */
 export async function runSpecPhase(cwd: string, phase: SpecPhase, aiConfig: AiConfig): Promise<{ gatePassed: boolean }> {
+  // Sans instantané, seule la date du document dit que la phase est périmée : une réécriture
+  // ne doit pas l'effacer tant que la phase n'est pas enregistrée.
+  const dated = await staleByDate(cwd, phase)
+  const restore = async (): Promise<void> => {
+    if (dated && await fs.pathExists(dated.file)) await fs.utimes(dated.file, dated.atime, dated.mtime)
+  }
+  let run: PhaseRun | undefined
+  try {
+    run = await runPhaseSteps(cwd, phase, aiConfig, dated !== null)
+  } finally {
+    if (!run?.recorded) await restore()
+    // Enregistrée : le document redevient récent, pour que les phases suivantes sans instantané la revoient.
+    else if (dated) await fs.utimes(dated.file, new Date(), new Date())
+  }
+  if (run.incomplete) {
+    const { due, override } = await specPhaseDue(cwd, phase)
+    const command = due && !override ? 'kuate spec' : `kuate spec --phase ${phase}`
+    console.log(chalk.yellow(`  ${run.incomplete} : la phase n'est pas enregistrée comme à jour, relancez ${command} pour la reprendre.`))
+    process.exitCode = 1
+  }
+  return { gatePassed: run.gatePassed }
+}
+
+async function runPhaseSteps(cwd: string, phase: SpecPhase, aiConfig: AiConfig, dateStale: boolean): Promise<PhaseRun> {
   const config = await readConfig(cwd)
   const { lead, reviewers } = SPEC_PHASE_AGENTS[phase]
   const leadPrompt = await loadAgentPrompt(cwd, lead)
@@ -226,11 +282,7 @@ export async function runSpecPhase(cwd: string, phase: SpecPhase, aiConfig: AiCo
 
   // Documents amont tels qu'ils sont lus maintenant : ce sont eux que la phase aura vus.
   const upstream = priorDocs(files, phase)
-  const previous = revise ? await changedUpstream(cwd, phase) : []
-  // Sans instantané, la date reste la règle : une phase périmée doit passer par l'agent principal.
-  const dateStale = previous === null
-    && (await computeCycleStatus(cwd)).phases.some(s => s.phase === phase && s.status === 'stale')
-  const changes = previous ?? []
+  const changes = revise ? await changedUpstream(cwd, phase) ?? [] : []
   const size = upstream.length + (present.length > 0 && revise ? (await readDocs(cwd, present)).length : 0)
   if (size > LARGE_DOCS_CHARS) {
     p.log.warn(`Documents volumineux (${size} caractères) : ils sont envoyés entiers, l'appel peut être lent, coûteux ou dépasser la limite du modèle.`)
@@ -303,14 +355,16 @@ export async function runSpecPhase(cwd: string, phase: SpecPhase, aiConfig: AiCo
   }
 
   let cutRevision = false
-  if (issues.length > 0 || changes.length > 0 || dateStale) {
+  // Phase périmée par la date : la révision passe toujours par l'agent principal.
+  const noPrevious = revise && dateStale
+  if (issues.length > 0 || changes.length > 0 || noPrevious) {
     printIssues(issues)
     if (changes.length > 0) console.log(chalk.dim(`      Documents amont modifiés : ${changes.map(c => c.file).join(', ')}`))
     stepTitle('3/5 Révision', lead)
     console.log()
     const revised = await callAgent({
       agentId: lead,
-      task: buildRevisionTask(phase, await readDocs(cwd, saved), issues, files.clarifications, upstream, changes, dateStale),
+      task: buildRevisionTask(phase, await readDocs(cwd, saved), issues, files.clarifications, upstream, changes, noPrevious),
       cwd,
       aiConfig,
     }, written)
@@ -339,10 +393,7 @@ export async function runSpecPhase(cwd: string, phase: SpecPhase, aiConfig: AiCo
 
   // Relecture ou révision incomplète : la phase n'est ni enregistrée comme à jour ni notée dans l'historique.
   if (cutReview || cutRevision) {
-    const what = cutReview ? 'Relecture incomplète' : 'Réponse de révision incomplète (bloc non fermé)'
-    console.log(chalk.yellow(`  ${what} : la phase n'est pas enregistrée comme à jour, relancez kuate spec.`))
-    process.exitCode = 1
-    return { gatePassed: false }
+    return { gatePassed: false, incomplete: cutReview ? 'Relecture incomplète' : 'Réponse de révision incomplète (bloc non fermé)' }
   }
   if (errors.length === 0) {
     await saveSnapshot(cwd, phase, files)
@@ -350,12 +401,13 @@ export async function runSpecPhase(cwd: string, phase: SpecPhase, aiConfig: AiCo
       console.log(chalk.yellow('  Des documents amont ont changé pendant la phase : relancez kuate spec pour les répercuter.'))
       await recordHistory(cwd, { agentId: lead, task: `Spécification phase ${phase}`, phase })
       process.exitCode = 1
-      return { gatePassed: false }
+      return { gatePassed: false, recorded: true }
     }
   }
 
   await recordHistory(cwd, { agentId: lead, task: `Spécification phase ${phase}`, phase })
-  return { gatePassed: errors.length === 0 }
+  if (errors.length > 0) process.exitCode = 1
+  return { gatePassed: errors.length === 0, recorded: errors.length === 0 }
 }
 
 /** Rédige docs/constitution.md et fixe les deux drapeaux données/API aux réponses de l'utilisateur. */
