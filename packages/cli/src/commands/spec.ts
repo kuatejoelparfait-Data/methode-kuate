@@ -17,6 +17,7 @@ import {
   writeManaged,
   writeOwned,
   writeStories,
+  changedUpstream,
 } from '@methode-kuate/core'
 import type { ExportTarget, SpecAnalysis, SpecPhase } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
@@ -201,7 +202,13 @@ export async function specRunCommand(cwd: string, opts: AiSelectOptions & { phas
     phase = wanted
   } else {
     const analysis = analyzeSpecs(await readSpecFiles(cwd))
-    phase = phases.find(ph => issuesForPhase(analysis, ph).some(i => i.severity === 'error'))
+    // Première phase avec des erreurs de porte ou dont les documents amont ont changé.
+    for (const ph of phases) {
+      if (issuesForPhase(analysis, ph).some(i => i.severity === 'error') || (await changedUpstream(cwd, ph))?.length) {
+        phase = ph
+        break
+      }
+    }
   }
   if (!phase) {
     console.log(chalk.green('  Paquet de specs complet : porte passée pour K, U et A.'))

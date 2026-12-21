@@ -11,7 +11,6 @@ import {
   reviewCodeOutput,
   PROVIDER_LABELS,
   writeOwned,
-  IncompleteResponseError,
 } from '@methode-kuate/core'
 import type { Phase, ProjectTask } from '@methode-kuate/core'
 import { AGENTS_DEV } from '@methode-kuate/agents-dev'
@@ -19,7 +18,7 @@ import { AGENTS_BUSINESS } from '@methode-kuate/agents-business'
 import { AGENTS_CONTENT } from '@methode-kuate/agents-content'
 import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import { initI18n } from '../i18n/index.js'
-import { saveProposed, detectReported } from '../utils/save.js'
+import { saveProposed, detectReported, failureMessage } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -52,14 +51,6 @@ async function saveMemoryEntry(cwd: string, agentId: string, note: string): Prom
   const memoryPath = path.join(cwd, '.kuate', 'context', 'memory.md')
   const date = new Date().toISOString().split('T')[0]
   await fs.appendFile(memoryPath, `\n## ${date} -- ${agentId}\n\n${note.trim()}\n`)
-}
-
-/** Message d'échec d'une tâche : ne pas annoncer « rien n'a été écrit » si des fichiers l'ont déjà été. */
-function failureMessage(err: unknown, written: string[]): string {
-  const { message } = err as Error
-  if (written.length === 0) return message
-  const reason = err instanceof IncompleteResponseError ? err.reason : message
-  return `${reason} — fichiers déjà écrits, non revus : ${[...new Set(written)].join(', ')}`
 }
 
 // ── Load full project context ─────────────────────────────────────────────────

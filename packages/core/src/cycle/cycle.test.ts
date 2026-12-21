@@ -13,6 +13,7 @@ import {
   fallbackSuggestions,
   formatCycleSummary,
 } from './index.js'
+import { saveSnapshot } from './snapshots.js'
 
 describe('cycle KUATE', () => {
   let cwd: string
@@ -53,6 +54,29 @@ describe('cycle KUATE', () => {
     expect(u.status).toBe('stale')
     expect(u.staleBecause).toBe('K')
     expect((await computeCycleStatus(cwd)).next).toBe('U')
+  })
+
+  it('avec instantané : le contenu décide, pas la date', async () => {
+    await write('docs/specs.md', 300)
+    await write('docs/backlog.md', 200)
+    await saveSnapshot(cwd, 'U')
+    await write('docs/specs.md', -60)
+    expect((await statusOf('U')).status).toBe('done')
+
+    await fs.outputFile(path.join(cwd, 'docs/specs.md'), '# autre texte\n')
+    const u = await statusOf('U')
+    expect(u.status).toBe('stale')
+    expect(u.staleBecause).toBe('K')
+  })
+
+  it('constitution modifiée : K périmée, avec un message clair', async () => {
+    await write('docs/constitution.md', 300)
+    await write('docs/specs.md', 200)
+    await saveSnapshot(cwd, 'K')
+    await fs.outputFile(path.join(cwd, 'docs/constitution.md'), '# autre règle\n')
+    expect((await statusOf('K')).status).toBe('stale')
+    const { issues } = await computeCycleStatus(cwd)
+    expect(issues).toContain('Phase K périmée : ses documents amont ont été modifiés.')
   })
 
   it('validée : jamais périmée', async () => {

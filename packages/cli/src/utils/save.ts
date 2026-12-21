@@ -1,8 +1,16 @@
 import path from 'node:path'
 import fs from 'fs-extra'
 import chalk from 'chalk'
-import { detectFilesWithWarnings, resolveSafePath, writeProposed } from '@methode-kuate/core'
+import { detectFilesWithWarnings, resolveSafePath, writeProposed, IncompleteResponseError } from '@methode-kuate/core'
 import type { DetectedFile } from '@methode-kuate/core'
+
+/** Message d'échec d'un appel IA : ne pas annoncer « rien n'a été écrit » si des fichiers l'ont déjà été. */
+export function failureMessage(err: unknown, written: string[], state = 'non revus'): string {
+  const { message } = err as Error
+  if (written.length === 0) return message
+  const reason = err instanceof IncompleteResponseError ? err.reason : message
+  return `${reason} — fichiers déjà écrits, ${state} : ${[...new Set(written)].join(', ')}`
+}
 
 /** Fichiers détectés dans une réponse de l'IA, en signalant une réponse tronquée. */
 export function detectReported(content: string): DetectedFile[] {
