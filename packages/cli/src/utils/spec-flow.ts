@@ -183,7 +183,7 @@ export async function clarifyAll(cwd: string): Promise<{ resolved: number; remai
 }
 
 /** `kuate spec` doit-il traiter cette phase : porte en échec, ou périmée (contenu amont, ou date sans instantané). */
-export async function specPhaseDue(cwd: string, phase: SpecPhase): Promise<{ due: boolean; override?: 'validated' | 'skipped' }> {
+async function specPhaseDue(cwd: string, phase: SpecPhase): Promise<{ due: boolean; override?: 'validated' | 'skipped' }> {
   const status = (await computeCycleStatus(cwd)).phases.find(s => s.phase === phase)?.status
   const changes = await changedUpstream(cwd, phase)
   const errors = issuesForPhase(analyzeSpecs(await readSpecFiles(cwd)), phase).some(i => i.severity === 'error')
@@ -191,6 +191,26 @@ export async function specPhaseDue(cwd: string, phase: SpecPhase): Promise<{ due
     due: errors || (changes ? changes.length > 0 : status === 'stale'),
     override: status === 'validated' || status === 'skipped' ? status : undefined,
   }
+}
+
+/** Phase que `kuate spec` traiterait : la première due (K, U, A) ni validée ni sautée ; `ignored` : les dues écartées avant elle. */
+export async function nextSpecPhase(cwd: string): Promise<{
+  phase?: SpecPhase
+  ignored: Array<{ phase: SpecPhase; override: 'validated' | 'skipped' }>
+}> {
+  const ignored: Array<{ phase: SpecPhase; override: 'validated' | 'skipped' }> = []
+  for (const phase of ['K', 'U', 'A'] as const) {
+    const { due, override } = await specPhaseDue(cwd, phase)
+    if (!due) continue
+    if (!override) return { phase, ignored }
+    ignored.push({ phase, override })
+  }
+  return { ignored }
+}
+
+/** Commande qui reprendra vraiment `phase` : `kuate spec` seul s'il la choisit, sinon avec --phase. */
+async function rerunCommand(cwd: string, phase: SpecPhase): Promise<string> {
+  return (await nextSpecPhase(cwd)).phase === phase ? 'kuate spec' : `kuate spec --phase ${phase}`
 }
 
 /** Document daté d'une phase sans instantané que la règle des dates dit périmée, avec ses dates ; sinon null. */
@@ -210,6 +230,31 @@ interface PhaseRun {
   recorded?: boolean
   /** Relecture ou révision incomplète : ce qui manque. */
   incomplete?: string
+  /** Agent principal dont la rédaction n'a donné aucun fichier attendu. */
+  noOutput?: string
+  /** Erreurs restantes à la porte. */
+  gateErrors?: number
+  /** Des documents amont ont changé pendant la phase. */
+  upstreamMoved?: boolean
+}
+
+/** Ce qui reste à relancer. Appelée une fois les dates restaurées : la commande dépend de l'état final. */
+async function printRerun(cwd: string, phase: SpecPhase, run: PhaseRun): Promise<void> {
+  if (!run.noOutput && !run.gateErrors && !run.incomplete && !run.upstreamMoved) return
+  const command = await rerunCommand(cwd, phase)
+  if (run.noOutput) {
+    console.error(chalk.red(`  Aucun fichier attendu détecté dans la réponse de ${run.noOutput} (sorties : docs/…). Relancez ${command}.`))
+  }
+  if (run.gateErrors) {
+    console.log(chalk.yellow(`  ${run.gateErrors} erreur(s) : corrigez puis relancez ${command} (ou kuate spec clarify).`))
+  }
+  if (run.incomplete) {
+    console.log(chalk.yellow(`  ${run.incomplete} : la phase n'est pas enregistrée comme à jour, relancez ${command} pour la reprendre.`))
+  }
+  if (run.upstreamMoved) {
+    console.log(chalk.yellow(`  Des documents amont ont changé pendant la phase : relancez ${command} pour les répercuter.`))
+  }
+  process.exitCode = 1
 }
 
 /** Boucle d'une phase : rédiger, relire, réviser, clarifier, porte. */
@@ -228,12 +273,7 @@ export async function runSpecPhase(cwd: string, phase: SpecPhase, aiConfig: AiCo
     // Enregistrée : le document redevient récent, pour que les phases suivantes sans instantané la revoient.
     else if (dated) await fs.utimes(dated.file, new Date(), new Date())
   }
-  if (run.incomplete) {
-    const { due, override } = await specPhaseDue(cwd, phase)
-    const command = due && !override ? 'kuate spec' : `kuate spec --phase ${phase}`
-    console.log(chalk.yellow(`  ${run.incomplete} : la phase n'est pas enregistrée comme à jour, relancez ${command} pour la reprendre.`))
-    process.exitCode = 1
-  }
+  await printRerun(cwd, phase, run)
   return { gatePassed: run.gatePassed }
 }
 
@@ -305,9 +345,7 @@ async function runPhaseSteps(cwd: string, phase: SpecPhase, aiConfig: AiConfig, 
     if (authored === null) return { gatePassed: false }
     saved = (await savePhaseOutputs(cwd, phase, authored)).saved
     if (saved.length === 0) {
-      console.error(chalk.red(`  Aucun fichier attendu détecté dans la réponse de ${lead} (sorties : docs/…). Relancez kuate spec.`))
-      process.exitCode = 1
-      return { gatePassed: false }
+      return { gatePassed: false, noOutput: lead }
     }
     written = saved
   }
@@ -387,27 +425,23 @@ async function runPhaseSteps(cwd: string, phase: SpecPhase, aiConfig: AiConfig, 
     const tag = i.severity === 'error' ? chalk.red(`[${i.rule}]`) : chalk.yellow(`[${i.rule}]`)
     console.log(`      ${tag} ${i.id ? `${i.id} — ` : ''}${i.message}`)
   }
-  console.log(errors.length === 0
-    ? chalk.green(`  Phase ${phase} complète.`)
-    : chalk.yellow(`  ${errors.length} erreur(s) : corrigez puis relancez kuate spec (ou kuate spec clarify).`))
+  if (errors.length === 0) console.log(chalk.green(`  Phase ${phase} complète.`))
+  const gateErrors = errors.length
 
   // Relecture ou révision incomplète : la phase n'est ni enregistrée comme à jour ni notée dans l'historique.
   if (cutReview || cutRevision) {
-    return { gatePassed: false, incomplete: cutReview ? 'Relecture incomplète' : 'Réponse de révision incomplète (bloc non fermé)' }
+    return { gatePassed: false, gateErrors, incomplete: cutReview ? 'Relecture incomplète' : 'Réponse de révision incomplète (bloc non fermé)' }
   }
   if (errors.length === 0) {
     await saveSnapshot(cwd, phase, files)
     if ((await changedUpstream(cwd, phase))?.length) {
-      console.log(chalk.yellow('  Des documents amont ont changé pendant la phase : relancez kuate spec pour les répercuter.'))
       await recordHistory(cwd, { agentId: lead, task: `Spécification phase ${phase}`, phase })
-      process.exitCode = 1
-      return { gatePassed: false, recorded: true }
+      return { gatePassed: false, recorded: true, upstreamMoved: true }
     }
   }
 
   await recordHistory(cwd, { agentId: lead, task: `Spécification phase ${phase}`, phase })
-  if (errors.length > 0) process.exitCode = 1
-  return { gatePassed: errors.length === 0, recorded: errors.length === 0 }
+  return { gatePassed: errors.length === 0, recorded: errors.length === 0, gateErrors }
 }
 
 /** Rédige docs/constitution.md et fixe les deux drapeaux données/API aux réponses de l'utilisateur. */

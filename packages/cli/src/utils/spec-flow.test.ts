@@ -290,6 +290,39 @@ describe('spec : propagation des changements amont', () => {
     expect(process.exitCode).toBe(1)
   })
 
+  /** Met K à revoir (erreur de porte) : `kuate spec` la traiterait avant U. */
+  const breakK = () => edit(SPEC_PATHS.specs, '- AC-003', '- TBD\n- AC-003')
+  const breakU = () => edit(SPEC_PATHS.backlog, 'US-002, AC-003', 'US-002')
+
+  it.each([
+    ['première phase à traiter', async () => {}, 'relancez kuate spec (ou'],
+    ['une phase précédente à traiter', breakK, 'relancez kuate spec --phase U (ou'],
+    ['phase validée', () => setPhaseOverride(cwd, 'U', 'validated'), 'relancez kuate spec --phase U (ou'],
+  ])('porte en échec, %s : la commande indiquée reprend bien U', async (_name, arrange, expected) => {
+    await breakU()
+    await arrange()
+
+    await runSpecPhase(cwd, 'U', config)
+
+    expect(output()).toContain(expected)
+  })
+
+  it.each([
+    ['', async () => {}, 'relancez kuate spec pour les répercuter'],
+    [' (U sautée)', () => setPhaseOverride(cwd, 'U', 'skipped'), 'relancez kuate spec --phase U pour les répercuter'],
+  ])('amont modifié pendant la phase%s : commande adaptée', async (_name, arrange, expected) => {
+    await arrange()
+    lead = async () => {
+      await edit(SPEC_PATHS.specs, 'tableau de bord', 'écran OKAPI')
+      return stream('Rien à modifier.')
+    }
+    review = () => json('{"issues": [{"severity": "major", "problem": "p", "suggestion": "s"}]}')
+
+    await runSpecPhase(cwd, 'U', config)
+
+    expect(output()).toContain(expected)
+  })
+
   it('relecteurs en échec sur une phase que kuate spec ne reprendra pas : indique --phase', async () => {
     review = () => new Response('panne', { status: 500 })
 

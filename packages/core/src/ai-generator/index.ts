@@ -207,8 +207,7 @@ CRITICAL: Reply ONLY with valid JSON (no markdown code fence, no extra text):
 }`
 }
 
-async function callAnthropic(prompt: string, model: string): Promise<GeneratedContext> {
-  const apiKey = process.env.ANTHROPIC_API_KEY
+async function callAnthropic(prompt: string, model: string, apiKey: string): Promise<GeneratedContext> {
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY non définie')
 
   const response = await fetch('https://api.anthropic.com/v1/messages', {
@@ -242,8 +241,7 @@ async function callAnthropic(prompt: string, model: string): Promise<GeneratedCo
   }
 }
 
-async function callOpenAI(prompt: string, model: string): Promise<GeneratedContext> {
-  const apiKey = process.env.OPENAI_API_KEY
+async function callOpenAI(prompt: string, model: string, apiKey: string): Promise<GeneratedContext> {
   if (!apiKey) throw new Error('OPENAI_API_KEY non définie')
 
   const response = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -280,9 +278,9 @@ export async function generateContextWithAI(
 ): Promise<GeneratedContext> {
   const prompt = buildPrompt(ctx)
   if (aiConfig.provider === 'anthropic') {
-    return callAnthropic(prompt, aiConfig.model)
+    return callAnthropic(prompt, aiConfig.model, aiConfig.anthropicKey ?? process.env.ANTHROPIC_API_KEY ?? '')
   }
-  return callOpenAI(prompt, aiConfig.model)
+  return callOpenAI(prompt, aiConfig.model, aiConfig.openaiKey ?? process.env.OPENAI_API_KEY ?? '')
 }
 
 // ── Agent selection from project description / CDC ───────────────────────────

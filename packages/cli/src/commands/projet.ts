@@ -323,7 +323,7 @@ async function buildContextContent(
     parts.push(agentFiles.map(f => `- \`${f.replace('.md', '')}\``).join('\n'))
     parts.push(``)
     parts.push(`Commandes agents :`)
-    parts.push(`- \`kuate exec <agentId> "<tache>"\` — executer un agent`)
+    parts.push(`- \`kuate run --agent <id> --task "<tâche>"\` — executer un agent`)
     parts.push(`- \`kuate dev\` — terminal interactif agents apres generation du code`)
     parts.push(``)
   }
@@ -365,7 +365,7 @@ Ensuite :
 3. Commence a implementer en respectant docs/architecture.md
 4. Pour chaque fichier : commence le bloc par \`// chemin/du/fichier\`
 
-Commandes utiles disponibles : \`kuate dev\`, \`kuate exec <agent> "<tache>"\``
+Commandes utiles disponibles : \`kuate dev\`, \`kuate run --agent <id> --task "<tâche>"\``
     : `Full analysis of project "${project}" (${method} methodology).
 
 Read all docs in docs/ (specs.md, backlog.md, architecture.md, evaluation.md).

@@ -30,7 +30,7 @@ import {
   isInteractive,
   reviewWholePack,
   runSpecPhase,
-  specPhaseDue,
+  nextSpecPhase,
   writeWithBackup,
 } from '../utils/spec-flow.js'
 
@@ -192,7 +192,7 @@ export async function specRunCommand(cwd: string, opts: AiSelectOptions & { phas
   const phases: SpecPhase[] = ['K', 'U', 'A']
 
   let phase: SpecPhase | undefined
-  const ignored: SpecPhase[] = []
+  let ignored = 0
   if (opts.phase) {
     const wanted = opts.phase.toUpperCase() as SpecPhase
     if (!phases.includes(wanted)) {
@@ -203,19 +203,14 @@ export async function specRunCommand(cwd: string, opts: AiSelectOptions & { phas
     phase = wanted
   } else {
     // Première phase avec des erreurs de porte ou périmée (contenu amont, ou date sans instantané).
-    for (const ph of phases) {
-      const { due, override } = await specPhaseDue(cwd, ph)
-      if (!due) continue
-      if (override) {
-        ignored.push(ph)
-        console.log(chalk.yellow(`  Phase ${ph} ${override === 'validated' ? 'validée' : 'sautée'} dans kuate cycle : non traitée bien qu'elle soit à revoir (kuate spec --phase ${ph}).`))
-        continue
-      }
-      phase = ph
-      break
+    const next = await nextSpecPhase(cwd)
+    for (const { phase: ph, override } of next.ignored) {
+      console.log(chalk.yellow(`  Phase ${ph} ${override === 'validated' ? 'validée' : 'sautée'} dans kuate cycle : non traitée bien qu'elle soit à revoir (kuate spec --phase ${ph}).`))
     }
+    ignored = next.ignored.length
+    phase = next.phase
   }
-  if (!phase && ignored.length > 0) {
+  if (!phase && ignored > 0) {
     console.log(chalk.dim('  Aucune autre phase à traiter.'))
     return
   }
