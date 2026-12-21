@@ -247,17 +247,26 @@ export async function computeCycleStatus(cwd: string, stateArg?: CycleState): Pr
 // ── Sauvegardes ──────────────────────────────────────────────────────────────
 
 function timestamp(): string {
-  return new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)
+  return new Date().toISOString().replace(/[:T.]/g, '-').slice(0, 23)
 }
 
 /** Copie un fichier du projet dans .kuate/backups/ avant écrasement. Retourne le chemin ou null. */
 export async function backupFile(cwd: string, relPath: string): Promise<string | null> {
   const abs = path.join(cwd, relPath)
   if (!fs.existsSync(abs) || !(await fs.stat(abs)).isFile()) return null
-  const dest = path.join(cwd, '.kuate', 'backups', `${timestamp()}-${relPath.replace(/[\\/]/g, '__')}`)
-  await fs.ensureDir(path.dirname(dest))
-  await fs.copyFile(abs, dest)
-  return path.relative(cwd, dest)
+  const dir = path.join(cwd, '.kuate', 'backups')
+  await fs.ensureDir(dir)
+  const stamp = timestamp()
+  const name = relPath.replace(/[\\/]/g, '__')
+  for (let n = 1; ; n++) {
+    const dest = path.join(dir, `${stamp}${n > 1 ? `-${n}` : ''}-${name}`)
+    try {
+      await fs.copyFile(abs, dest, fs.constants.COPYFILE_EXCL)
+      return path.relative(cwd, dest)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    }
+  }
 }
 
 /** Sauvegarde le document d'une phase (rien pour T : le code est géré par git). */
