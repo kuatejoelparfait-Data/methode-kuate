@@ -23,7 +23,7 @@ import { AGENTS_CONTENT } from '@methode-kuate/agents-content'
 import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import type { AgentDefinition } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
-import { saveProposed } from '../utils/save.js'
+import { existingTargets, saveProposed } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import { renderTracker } from '../utils/cycle-view.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
@@ -307,7 +307,7 @@ export async function nextCommand(cwd: string, aiOpts: AiSelectOptions = {}): Pr
         console.log(`    ${chalk.cyan(f.filename)}`)
       }
       console.log()
-      const existing = files.filter(f => fs.existsSync(path.join(cwd, f.filename)))
+      const existing = existingTargets(cwd, files)
       if (existing.length > 0) {
         console.log(chalk.yellow(`  ${existing.length} fichier(s) existant(s) seront remplacés (ancienne version sauvegardée dans .kuate/backups) :`))
         for (const f of existing) console.log(chalk.dim(`    ${f.filename}`))

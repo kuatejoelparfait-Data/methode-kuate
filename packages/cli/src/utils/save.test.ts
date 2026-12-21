@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'fs-extra'
-import { saveProposed } from './save.js'
+import { existingTargets, saveProposed } from './save.js'
 
 describe('saveProposed', () => {
   let root: string
@@ -29,6 +29,14 @@ describe('saveProposed', () => {
     expect(await fs.pathExists(path.join(root, 'b.ts'))).toBe(false)
     expect(lines.join('\n')).toContain('✓')
     expect(lines.join('\n')).toContain('refusé (hors du projet ou dossier protégé) : ../b.ts')
+  })
+
+  it('existingTargets ignore les chemins refusés et les fichiers absents', async () => {
+    await fs.outputFile(path.join(root, 'b.ts'), 'dehors')
+    await fs.outputFile(path.join(cwd, 'a.ts'), 'a')
+    await fs.outputFile(path.join(cwd, '.git', 'config'), 'x')
+    const files = ['a.ts', '../b.ts', '.git/config', 'neuf.ts'].map(filename => ({ filename }))
+    expect(existingTargets(cwd, files)).toEqual([{ filename: 'a.ts' }])
   })
 
   it("affiche l'ancienne version sauvegardée", async () => {

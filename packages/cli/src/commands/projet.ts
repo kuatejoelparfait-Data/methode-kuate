@@ -582,9 +582,7 @@ async function runPhase(
   donePhaseDocs.push(...delivered)
 
   // Sauvegarder aussi les autres fichiers détectés
-  await saveProposed(cwd, detectedFiles.filter(f =>
-    f.filename !== phase.output && !f.filename.includes(path.basename(phase.output, '.md'))
-  ))
+  await saveProposed(cwd, detectedFiles.filter(f => f !== targetFile))
 
   await logMemory(cwd, phase.id, `Phase ${phase.id} (${phase.name}) : ${phase.output} genere par ${agentId}.`)
 

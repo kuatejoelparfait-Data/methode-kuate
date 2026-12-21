@@ -1,5 +1,15 @@
+import path from 'node:path'
+import fs from 'fs-extra'
 import chalk from 'chalk'
-import { writeProposed } from '@methode-kuate/core'
+import { resolveSafePath, writeProposed } from '@methode-kuate/core'
+
+/** Fichiers proposés qui remplaceraient un fichier du projet (les chemins refusés sont ignorés). */
+export function existingTargets<T extends { filename: string }>(cwd: string, files: T[]): T[] {
+  return files.filter(f => {
+    const safe = resolveSafePath(cwd, f.filename)
+    return safe !== null && fs.existsSync(path.join(cwd, safe))
+  })
+}
 
 /**
  * Écrit les fichiers proposés par l'IA, en signalant chaque refus ou erreur.

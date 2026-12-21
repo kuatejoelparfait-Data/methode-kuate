@@ -108,6 +108,18 @@ describe('cycle KUATE', () => {
     expect(state.overrides).toEqual({})
   })
 
+  it('backup : le dossier des sauvegardes est ignoré par git', async () => {
+    const ignore = path.join(cwd, '.kuate', 'backups', '.gitignore')
+    await fs.outputFile(path.join(cwd, '.env'), 'SECRET=1')
+    await backupFile(cwd, '.env')
+    expect(await fs.readFile(ignore, 'utf-8')).toBe('*\n')
+    await fs.writeFile(ignore, '!garde')
+    await backupFile(cwd, '.env')
+    expect(await fs.readFile(ignore, 'utf-8')).toBe('!garde\n*\n')
+    await backupFile(cwd, '.env')
+    expect(await fs.readFile(ignore, 'utf-8')).toBe('!garde\n*\n')
+  })
+
   it('backup : copie le document, rien pour T ni fichier absent', async () => {
     await write('docs/specs.md', 10)
     const dest = await backupPhaseArtifact(cwd, 'K')

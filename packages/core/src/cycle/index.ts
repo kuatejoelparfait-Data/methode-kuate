@@ -250,12 +250,22 @@ function timestamp(): string {
   return new Date().toISOString().replace(/[:T.]/g, '-').slice(0, 23)
 }
 
+/** Les sauvegardes peuvent contenir des secrets (.env) : git doit les ignorer. */
+async function ignoreBackups(dir: string): Promise<void> {
+  const file = path.join(dir, '.gitignore')
+  const current = fs.existsSync(file) ? await fs.readFile(file, 'utf-8') : ''
+  if (current.split(/\r?\n/).some(line => line.trim() === '*')) return
+  const separator = current === '' || current.endsWith('\n') ? '' : '\n'
+  await fs.writeFile(file, `${current}${separator}*\n`, 'utf-8')
+}
+
 /** Copie un fichier du projet dans .kuate/backups/ avant écrasement. Retourne le chemin ou null. */
 export async function backupFile(cwd: string, relPath: string): Promise<string | null> {
   const abs = path.join(cwd, relPath)
   if (!fs.existsSync(abs) || !(await fs.stat(abs)).isFile()) return null
   const dir = path.join(cwd, '.kuate', 'backups')
   await fs.ensureDir(dir)
+  await ignoreBackups(dir)
   const stamp = timestamp()
   const name = relPath.replace(/[\\/]/g, '__')
   for (let n = 1; ; n++) {

@@ -70,7 +70,7 @@ export async function runCommand(cwd: string, agentId: string, task: string, aiO
     if (!p.isCancel(saveAll) && saveAll) {
       const saved = await saveProposed(cwd, files)
       console.log()
-      p.log.success(chalk.green(`${saved.length} fichier(s) sauvegardé(s) dans le projet`))
+      if (saved.length > 0) p.log.success(chalk.green(`${saved.length} fichier(s) sauvegardé(s) dans le projet`))
     }
   }
 

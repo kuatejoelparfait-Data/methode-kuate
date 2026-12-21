@@ -68,10 +68,14 @@ function priorDocs(files: SpecFiles, phase: SpecPhase): string {
 }
 
 /** Enregistre les fichiers de la sortie d'un agent : seulement les sorties attendues de la phase, sous docs/. */
-async function savePhaseOutputs(cwd: string, phase: SpecPhase, content: string): Promise<string[]> {
+export async function savePhaseOutputs(cwd: string, phase: SpecPhase, content: string): Promise<string[]> {
   const extracted = extractDocFiles(content)
   for (const w of extracted.warnings) console.log(chalk.yellow(`    ${w}`))
-  const files = filterDocFiles(extracted.files).filter(f => isPhaseOutput(phase, f.filename))
+  const files = extracted.files.flatMap(file => {
+    const kept = filterDocFiles([file]).filter(f => isPhaseOutput(phase, f.filename))
+    if (kept.length === 0) console.log(chalk.yellow(`    ignoré (hors des sorties attendues de la phase ${phase}) : ${file.filename}`))
+    return kept
+  })
   return saveProposed(cwd, files)
 }
 

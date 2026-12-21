@@ -210,7 +210,7 @@ const KNOWN_VERSIONS: Record<string, string> = {
   resend: '^3.2.0',
 }
 
-async function sanitizePackageJson(cwd: string): Promise<{ fixed: boolean; changes: string[] }> {
+export async function sanitizePackageJson(cwd: string): Promise<{ fixed: boolean; changes: string[] }> {
   const pkgPath = path.join(cwd, 'package.json')
   const changes: string[] = []
   try {
@@ -243,7 +243,12 @@ async function sanitizePackageJson(cwd: string): Promise<{ fixed: boolean; chang
     fixDeps(pkg.peerDependencies as Record<string, string>, 'peerDependencies')
 
     if (changes.length > 0) {
-      await writeOwned(cwd, 'package.json', JSON.stringify(pkg, null, 2) + '\n')
+      try {
+        await writeOwned(cwd, 'package.json', JSON.stringify(pkg, null, 2) + '\n')
+      } catch (err) {
+        console.log(chalk.red(`  erreur d'écriture : package.json (${(err as Error).message})`))
+        return { fixed: false, changes: [] }
+      }
     }
     return { fixed: changes.length > 0, changes }
   } catch {

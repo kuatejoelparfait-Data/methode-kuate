@@ -12,6 +12,7 @@ import {
   generateNextSuggestions,
   runAgent,
   detectFilesInOutput,
+  writeOwned,
   generateAndSaveAgent,
   readGlobalAiConfig,
   writeGlobalAiConfig,
@@ -834,14 +835,13 @@ and recommended KUATE phase breakdown (K/U/A/T/E). Be concrete and actionable.`
         { project: projectName, method, domains, lang },
         pendingAiConfig,
       )
-      const contextDir = path.join(cwd, '.kuate', 'context')
       const date = new Date().toISOString().split('T')[0]
       const sections = ['memory', 'architecture', 'business', 'constraints', 'glossary'] as const
       for (const section of sections) {
         const content = generated[section]
         if (content?.trim()) {
           const header = `# ${section.charAt(0).toUpperCase() + section.slice(1)} — ${projectName}\n\n> Généré par IA (${pendingAiConfig.provider} / ${pendingAiConfig.model}) — ${date}\n\n`
-          await fs.writeFile(path.join(contextDir, `${section}.md`), header + content.trim() + '\n', 'utf-8')
+          await writeOwned(cwd, `.kuate/context/${section}.md`, header + content.trim() + '\n')
         }
       }
       aiSpin.stop(chalk.green('Contexte IA généré — 5 fichiers enrichis ✓'))
