@@ -27,6 +27,8 @@ import {
   detectFilesInOutput,
   planProjectTasks,
   PROVIDER_LABELS,
+  writeManaged,
+  writeOwned,
 } from '@methode-kuate/core'
 import type { Phase } from '@methode-kuate/core'
 import { AGENTS_DEV } from '@methode-kuate/agents-dev'
@@ -415,10 +417,9 @@ async function exportToExternalTool(
 
   if (toolChoice === 'claude-code') {
     // CLAUDE.md = fichier lu automatiquement par Claude Code à l'ouverture
-    await fs.writeFile(path.join(cwd, 'CLAUDE.md'), contextContent, 'utf-8')
+    await writeManaged(cwd, 'CLAUDE.md', contextContent)
     // Aussi dans .claude/ pour les sous-agents
-    await fs.ensureDir(path.join(cwd, '.claude'))
-    await fs.writeFile(path.join(cwd, '.claude', 'AGENTS.md'), contextContent, 'utf-8')
+    await writeOwned(cwd, '.claude/AGENTS.md', contextContent)
 
     p.log.success(chalk.green('CLAUDE.md + .claude/AGENTS.md generes'))
     console.log()
@@ -445,9 +446,8 @@ async function exportToExternalTool(
     }
 
   } else if (toolChoice === 'cursor') {
-    await fs.ensureDir(path.join(cwd, '.cursor', 'rules'))
     const cursorContent = `---\ndescription: Contexte KUATE — ${config.project}\nalwaysApply: true\n---\n\n` + contextContent
-    await fs.writeFile(path.join(cwd, '.cursor', 'rules', 'kuate.md'), cursorContent, 'utf-8')
+    await writeOwned(cwd, '.cursor/rules/kuate.md', cursorContent)
 
     p.log.success(chalk.green('.cursor/rules/kuate.md genere — chargé automatiquement par Cursor'))
     console.log()
@@ -470,7 +470,7 @@ async function exportToExternalTool(
 
   } else if (toolChoice === 'codex') {
     // AGENTS.md = convention OpenAI Codex pour le contexte
-    await fs.writeFile(path.join(cwd, 'AGENTS.md'), contextContent, 'utf-8')
+    await writeManaged(cwd, 'AGENTS.md', contextContent)
 
     p.log.success(chalk.green('AGENTS.md genere — lu automatiquement par Codex CLI'))
     console.log()
@@ -491,7 +491,7 @@ async function exportToExternalTool(
     }
 
   } else {
-    await fs.writeFile(path.join(cwd, 'KUATE-context.md'), contextContent, 'utf-8')
+    await writeOwned(cwd, 'KUATE-context.md', contextContent)
     p.log.success(chalk.green('KUATE-context.md genere'))
     console.log()
     console.log(chalk.dim('  Copiez ce fichier dans votre outil IA.'))

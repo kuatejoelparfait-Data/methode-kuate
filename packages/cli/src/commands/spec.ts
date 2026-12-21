@@ -14,6 +14,8 @@ import {
   SPEC_PHASE_AGENTS,
   EXPORT_FILES,
   SPEC_PATHS,
+  writeManaged,
+  writeOwned,
 } from '@methode-kuate/core'
 import type { ExportTarget, SpecAnalysis, SpecPhase } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
@@ -87,10 +89,9 @@ export async function specAnalyzeCommand(cwd: string, opts: AiSelectOptions & { 
 }
 
 async function writeStories(cwd: string, stories: Record<string, string>): Promise<void> {
-  const dir = path.join(cwd, SPEC_PATHS.storiesDir)
-  await fs.ensureDir(dir)
+  await fs.ensureDir(path.join(cwd, SPEC_PATHS.storiesDir))
   for (const [name, content] of Object.entries(stories)) {
-    await fs.writeFile(path.join(dir, name), content, 'utf-8')
+    await writeOwned(cwd, `${SPEC_PATHS.storiesDir}/${name}`, content)
   }
 }
 
@@ -126,9 +127,13 @@ export async function specExportCommand(cwd: string, opts: { target: ExportTarge
 
   const stories = buildStoryFiles(files)
   await writeStories(cwd, stories)
+  const instructionsFile = EXPORT_FILES[opts.target]
+  // Les règles Cursor (.mdc) appartiennent à KUATE et commencent par leur frontmatter : pas de bloc.
+  const writeInstructions = opts.target === 'cursor' ? writeOwned : writeManaged
+  const { backup } = await writeInstructions(cwd, instructionsFile, buildToolInstructions(opts.target, files, config.project))
   const written: Array<[string, string | null]> = [
     [SPEC_PATHS.implement, await writeWithBackup(cwd, SPEC_PATHS.implement, buildImplementGuide(files, config.project))],
-    [EXPORT_FILES[opts.target], await writeWithBackup(cwd, EXPORT_FILES[opts.target], buildToolInstructions(opts.target, files, config.project))],
+    [instructionsFile, backup],
   ]
 
   console.log()

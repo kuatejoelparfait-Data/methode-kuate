@@ -11,6 +11,7 @@ import {
   planProjectTasks,
   reviewCodeOutput,
   PROVIDER_LABELS,
+  writeOwned,
 } from '@methode-kuate/core'
 import type { Phase, ProjectTask } from '@methode-kuate/core'
 import { AGENTS_DEV } from '@methode-kuate/agents-dev'
@@ -164,9 +165,6 @@ async function exportPhaseTForExternalTool(
 
   if (toolChoice === 'claude-code') {
     // AGENTS.md pour Claude Code (lu automatiquement par `claude`)
-    const agentsMdPath = path.join(cwd, '.claude', 'AGENTS.md')
-    await fs.ensureDir(path.join(cwd, '.claude'))
-
     const agentsMd = [
       `# Phase T KUATE — ${config.project}`,
       ``,
@@ -193,17 +191,15 @@ async function exportPhaseTForExternalTool(
       agentPromptsMd,
     ].join('\n')
 
-    await fs.writeFile(agentsMdPath, agentsMd, 'utf-8')
+    await writeOwned(cwd, '.claude/AGENTS.md', agentsMd)
     outputPath = '.claude/AGENTS.md'
 
     // Aussi KUATE-phase-T.md a la racine
     content = agentsMd
-    await fs.writeFile(path.join(cwd, 'KUATE-phase-T.md'), content, 'utf-8')
+    await writeOwned(cwd, 'KUATE-phase-T.md', content)
     outputPath = '.claude/AGENTS.md + KUATE-phase-T.md'
 
   } else if (toolChoice === 'cursor') {
-    const rulesDir = path.join(cwd, '.cursor', 'rules')
-    await fs.ensureDir(rulesDir)
     outputPath = '.cursor/rules/kuate-phase-t.md'
     content = [
       `---`,
@@ -225,7 +221,7 @@ async function exportPhaseTForExternalTool(
       ``,
       agentPromptsMd,
     ].join('\n')
-    await fs.writeFile(path.join(cwd, outputPath), content, 'utf-8')
+    await writeOwned(cwd, outputPath, content)
 
   } else if (toolChoice === 'codex') {
     outputPath = 'KUATE-phase-T.md'
@@ -244,7 +240,7 @@ async function exportPhaseTForExternalTool(
       ``,
       agentPromptsMd,
     ].join('\n')
-    await fs.writeFile(path.join(cwd, outputPath), content, 'utf-8')
+    await writeOwned(cwd, outputPath, content)
 
   } else {
     // generic
@@ -264,7 +260,7 @@ async function exportPhaseTForExternalTool(
       ``,
       agentPromptsMd,
     ].join('\n')
-    await fs.writeFile(path.join(cwd, outputPath), content, 'utf-8')
+    await writeOwned(cwd, outputPath, content)
   }
 
   console.log()

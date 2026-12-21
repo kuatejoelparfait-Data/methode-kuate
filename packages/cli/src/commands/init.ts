@@ -935,7 +935,7 @@ and recommended KUATE phase breakdown (K/U/A/T/E). Be concrete and actionable.`
     md += `4. Indiquez la phase KUATE dans laquelle vous travaillez\n\n`
     md += `> 💡 **Conseil** : Mettez à jour ce fichier avec \`kuate memory seed\` après chaque session de travail.\n`
 
-    await fs.writeFile(kuateMdPath, md, 'utf-8')
+    await writeOwned(cwd, 'KUATE.md', md)
     p.log.success(chalk.green('KUATE.md généré — contexte maître du projet ✓'))
   } catch (err) {
     p.log.warn(`KUATE.md non généré : ${(err as Error).message}`)
