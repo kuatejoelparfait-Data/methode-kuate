@@ -3,6 +3,7 @@ import { parseSpecs } from './parse.js'
 import { analyzeSpecs } from './analyze.js'
 import { completeFiles } from './fixtures.js'
 import { ensureConstitutionFlags } from './outputs.js'
+import { buildStoryFiles } from './stories.js'
 
 const g1 = (line: string) => {
   const f = completeFiles()
@@ -23,7 +24,64 @@ describe('G1 — vocabulaire TODO et textes provisoires', () => {
     l => expect(g1(l)).toHaveLength(1),
   )
 
-  it.each(['- [ ] TODO', '**TODO** : préciser', '1. TODO préciser'])('refuse aussi %s', l => expect(g1(l)).toHaveLength(1))
+  it.each(['- [ ] TODO', '**TODO** : préciser', '**TODO**: préciser', '1. TODO'])('refuse aussi %s', l => expect(g1(l)).toHaveLength(1))
+})
+
+describe('G1 — resserrement', () => {
+  it.each(['TODO list application', '## TODO list', 'TODO / DOING / DONE'])('accepte %s', l => expect(g1(l)).toEqual([]))
+
+  it.each([
+    'Base:TBD',
+    'Base :TBD',
+    '**Base:** à définir',
+    'Base : **à définir**',
+    '| à définir |',
+    '**à définir**',
+    '- [ ] à définir',
+  ])('refuse %s', l => expect(g1(l)).toHaveLength(1))
+})
+
+describe('liste Files — seuls les chemins', () => {
+  const files = (body: string) => task(`Files:\n${body}`).files
+
+  it.each(['- Note : x', '- **Note:** y', '- Tests: b.test.ts', '- Couvre les cas'])('%s n\'est pas un fichier', l => {
+    expect(files(`- a.ts\n${l}`)).toEqual(['a.ts'])
+  })
+
+  it('saute les lignes vides avant la première puce', () => {
+    expect(files('\n\n- a.ts')).toEqual(['a.ts'])
+  })
+
+  it('accepte les puces numérotées, le gras, les backticks et les cases à cocher', () => {
+    expect(files('1. a.ts\n2) **src/b.ts**\n- [ ] `src/c.ts`\n- [x] __init__.py')).toEqual(['a.ts', 'src/b.ts', 'src/c.ts', '__init__.py'])
+  })
+
+  it('une description après le chemin n\'ajoute pas de fichier', () => {
+    expect(files('- a.ts — entrée, sortie')).toEqual(['a.ts'])
+  })
+
+  it('plusieurs chemins sur une puce restent lus', () => {
+    expect(files('- a.ts, src/b.ts')).toEqual(['a.ts', 'src/b.ts'])
+    expect(files('- a.ts, b.ts — les deux')).toEqual(['a.ts', 'b.ts'])
+  })
+})
+
+describe('titre anglais dans les fiches de tâche', () => {
+  it('Environment variables est recopié', () => {
+    const f = completeFiles()
+    const architecture = (f.architecture as string).replace("## Variables d'environnement", '## Environment variables')
+    expect(buildStoryFiles({ ...f, architecture })['T-001.md']).toContain('DATABASE_URL')
+  })
+})
+
+describe('ensureConstitutionFlags — lignes anglaises', () => {
+  it('remplace les lignes anglaises, sans doublon contradictoire', () => {
+    const out = ensureConstitutionFlags('- Persistent data: yes\n- **Exposed API:** yes\n- Données persistantes : oui', { hasData: false, hasApi: false })
+    expect(out).not.toMatch(/persistent data|exposed api/i)
+    expect(out.match(/Données persistantes/g)).toHaveLength(1)
+    expect(out.match(/API exposée/g)).toHaveLength(1)
+    expect(flags(out)).toEqual({ hasData: false, hasApi: false })
+  })
 })
 
 describe('champs de tâche — formats tolérés', () => {

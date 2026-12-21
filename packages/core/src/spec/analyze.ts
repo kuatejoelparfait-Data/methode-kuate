@@ -1,4 +1,4 @@
-import { parseSpecs, stripCodeFences } from './parse.js'
+import { parseSpecs, stripCodeFences, SECTION_ALIASES } from './parse.js'
 import { findMarkers, countMarkerStarts } from './clarify.js'
 import { orderTasks } from './order.js'
 import { SPEC_PATHS } from './files.js'
@@ -33,17 +33,11 @@ export const REQUIRED_ARCH_SECTIONS = [
   'Décisions',
 ]
 
-/** Titres anglais acceptés à la place des titres français exigés. */
-const SECTION_ALIASES: Record<string, string> = {
-  'Structure des dossiers': 'Folder structure',
-  "Variables d'environnement": 'Environment variables',
-  'Décisions': 'Decisions',
-}
-
 const TBD_WORD = /(?<![\p{L}\p{N}_./:-])TBD(?![\p{L}\p{N}_/-])/u
-// « TODO » est aussi un mot courant (liste TODO, statut TODO) : provisoire seulement en tête de ligne.
-const LEADING_TODO = /^TODO(?![\p{L}\p{N}_/-])(?!\s*,)/u
-const LINE_DECORATION = /^\s*(?:(?:#{1,6}|[-*+>]|\d+[.)])\s+)*(?:\[[ xX]\]\s+)?(?:\*\*|__)?/
+// « TODO » est aussi un mot courant : provisoire seulement s'il est seul sur la ligne ou suivi de « : ».
+const TODO_PLACEHOLDER = /^TODO(?:\s*:|[\s.!…]*$)/u
+const PLACEHOLDER_VALUE = /^(?:TBD|(?:à|a) définir)[\s.!)…]*$/i
+const LINE_DECORATION = /^\s*(?:(?:#{1,6}|[-*+>]|\d+[.)])\s+)*(?:\[[ xX]\]\s+)?/
 
 const blank = (text: string | undefined): boolean => !text || text.trim().length === 0
 
@@ -54,20 +48,27 @@ function maskFences(text: string): string {
     .replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, m => '\n'.repeat(m.split('\n').length - 1))
 }
 
-function isPlaceholderValue(line: string): boolean {
-  const noBullet = line.trim().replace(/^[-*+]\s+/, '')
-  const value = noBullet.includes(':') ? noBullet.slice(noBullet.indexOf(':') + 1).trim() : noBullet
-  const only = /^(?:à|a) définir[.!)]*$/i
-  return only.test(value) || only.test(noBullet)
+/** Ligne sans gras, titre, puce, numéro ni case à cocher. */
+function undecorate(line: string): string {
+  return line.replace(/\*\*|__/g, '').replace(LINE_DECORATION, '').trim()
 }
 
-/** Premier texte provisoire (TBD, TODO en tête de ligne, « à définir » seul, ???) hors code, avec sa ligne. */
+/** Vrai si la ligne, sa valeur après « : » ou une cellule de tableau n'est que « TBD » ou « à définir ». */
+function isPlaceholderValue(plain: string): boolean {
+  const parts = plain.startsWith('|') ? plain.split('|') : [plain]
+  return parts.some(part => {
+    const value = part.slice(part.indexOf(':') + 1)
+    return [part, value].some(v => PLACEHOLDER_VALUE.test(v.replace(/^[\s*_]+|[\s*_]+$/g, '')))
+  })
+}
+
+/** Premier texte provisoire (TBD, TODO seul ou « TODO: », « à définir » seul, ???) hors code, avec sa ligne. */
 function findPlaceholder(text: string): { line: number; excerpt: string } | null {
   const lines = maskFences(text).split('\n')
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].replace(/`[^`\n]*`/g, '')
-    const todo = LEADING_TODO.test(line.replace(LINE_DECORATION, ''))
-    if (todo || TBD_WORD.test(line) || line.includes('???') || isPlaceholderValue(line)) {
+    const plain = undecorate(line)
+    if (TODO_PLACEHOLDER.test(plain) || TBD_WORD.test(line) || line.includes('???') || isPlaceholderValue(plain)) {
       return { line: i + 1, excerpt: lines[i].trim().slice(0, 80) }
     }
   }

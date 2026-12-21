@@ -18,12 +18,38 @@ export function normalizeId(raw: string): string {
 
 const TITLE_SEP = '[—–:-]'
 
+/** Titres anglais acceptés à la place des titres français d'architecture. */
+export const SECTION_ALIASES: Record<string, string> = {
+  'Structure des dossiers': 'Folder structure',
+  "Variables d'environnement": 'Environment variables',
+  'Décisions': 'Decisions',
+}
+
 /** Début d'une ligne de champ : `Nom:`, `- Nom:`, `**Nom:**` ou `**Nom**:`. */
 const fieldHead = (name: string): string =>
   `^[ \\t]*(?:[-*+][ \\t]+)?(?:\\*\\*|__)?${name}(?:\\*\\*|__)?[ \\t]*:(?:(?:\\*\\*|__)(?=\\s|$))?[ \\t]*`
 
-const ANY_FIELD = new RegExp(fieldHead('(?:covers|depends|files|done when)'), 'i')
-const BULLET = /^[ \t]*[-*+][ \t]+(.*)$/
+const BULLET = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$/
+/** `Note : x`, `Tests: b.test.ts` : un libellé (sans point ni barre, donc pas un chemin) suivi de « : ». */
+const LABEL = /^[^`/\\.:]{1,40}:(?:\s|$)/
+const BARE_FILES = /^(?:Dockerfile|Makefile|Procfile|LICENSE|README)$/
+
+/** Retire la ponctuation finale et le gras entourant un mot. */
+const unwrap = (word: string): string =>
+  word.replace(/[,;:.]+$/, '').replace(/^(\*\*|__)(.*)\1$/, '$2').replace(/[,;:.]+$/, '')
+
+const isPath = (word: string): boolean =>
+  /[/\\]|\.[A-Za-z0-9]{1,10}$|^\.[\w-]/.test(word) || BARE_FILES.test(word)
+
+/** Chemin(s) d'une puce : une liste séparée par des virgules, sinon le premier mot (le reste est une description). */
+function itemPaths(item: string): string[] {
+  const head = item.split(/\s+(?:[—–-]|:)\s+|\s+\(/)[0]
+  const parts = head.split(',').map(p => unwrap(p.trim()).replace(/^`([^`]+)`$/, '$1'))
+  if (parts.every(p => !/\s/.test(p) && isPath(p))) return parts
+  const quoted = /^(?:\*\*|__)?`([^`]+)`/.exec(item)
+  const first = quoted ? quoted[1] : unwrap(item.split(/\s/)[0])
+  return isPath(first) ? [first] : []
+}
 
 /** Valeur d'un champ sur sa ligne ; à défaut et si `list`, les puces qui suivent. */
 function readField(block: string, name: string, list = false): string {
@@ -33,13 +59,18 @@ function readField(block: string, name: string, list = false): string {
   if (at === -1) return ''
   const inline = lines[at].replace(head, '').trim()
   if (inline || !list) return inline
-  const items: string[] = []
+  const paths: string[] = []
+  let started = false
   for (const line of lines.slice(at + 1)) {
-    const item = BULLET.exec(line)
-    if (!item || ANY_FIELD.test(line)) break
-    items.push(item[1].trim())
+    if (!started && !line.trim()) continue
+    const bullet = BULLET.exec(line)
+    if (!bullet) break
+    started = true
+    const item = bullet[1].replace(/^\[[ xX]\][ \t]+/, '').trim()
+    if (LABEL.test(item.replace(/\*\*/g, ''))) break
+    paths.push(...itemPaths(item))
   }
-  return items.join(', ')
+  return paths.join(', ')
 }
 
 function parseTasks(backlog: string): SpecTask[] {

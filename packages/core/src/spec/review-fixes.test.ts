@@ -90,7 +90,7 @@ describe('I2 — pas de faux positifs G1 sur du vocabulaire courant', () => {
   })
 
   it.each([
-    'TODO écrire la section',
+    'TODO: écrire la section',
     'TBD',
     '- Base de données : à définir',
     'Hébergement ???',

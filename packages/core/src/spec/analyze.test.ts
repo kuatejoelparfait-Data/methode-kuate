@@ -35,7 +35,7 @@ describe('analyzeSpecs', () => {
   })
 
   it('G1 : TBD, TODO, À définir et ??? sont des erreurs', () => {
-    for (const word of ['TBD', 'TODO', '???']) {
+    for (const word of ['TBD', 'TODO:', '???']) {
       expect(has(broken('architecture', 'Express plutôt', `${word} Express plutôt`), 'G1')).toBe(true)
     }
     // « à définir » n'est un texte provisoire que comme valeur isolée (« Base : à définir »), pas dans une phrase.
