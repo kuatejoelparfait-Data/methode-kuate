@@ -2,9 +2,13 @@ import path from 'node:path'
 import { lstatSync, realpathSync } from 'node:fs'
 import fs from 'fs-extra'
 import { backupFile } from '../cycle/index.js'
+import { writeManaged } from './managed-block.js'
 
 /** Dossiers que l'IA ne doit jamais modifier. */
 const PROTECTED_DIRS = new Set(['.git', '.kuate', '.claude'])
+
+/** Fichiers d'instructions partagés avec l'utilisateur : seul le bloc KUATE y est écrit. */
+const SHARED_FILES = new Set(['claude.md', 'agents.md', '.github/copilot-instructions.md', '.cursorrules'])
 
 /** Noms de périphériques Windows, réservés avec ou sans extension. */
 const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(\..*)?$/i
@@ -77,9 +81,13 @@ export async function writeOwned(cwd: string, rel: string, content: string): Pro
   return { path: rel, written: true, backup }
 }
 
-/** Écrit un contenu proposé par l'IA ; `written: false` si le chemin est refusé. */
+/**
+ * Écrit un contenu proposé par l'IA ; `written: false` si le chemin est refusé. Dans un fichier
+ * d'instructions partagé, il va dans le bloc KUATE au lieu de remplacer le fichier.
+ */
 export async function writeProposed(cwd: string, rel: string, content: string): Promise<WriteResult> {
   const safe = resolveSafePath(cwd, rel)
   if (safe === null) return { path: rel, written: false, backup: null }
-  return writeOwned(cwd, safe, content)
+  const write = SHARED_FILES.has(safe.toLowerCase()) ? writeManaged : writeOwned
+  return write(cwd, safe, content)
 }

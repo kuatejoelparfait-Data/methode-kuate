@@ -79,6 +79,16 @@ describe('écriture sûre', () => {
     expect(await fs.readFile(path.join(cwd, 'src', 'a.ts'), 'utf-8')).toBe('a')
   })
 
+  it.each(['CLAUDE.md', 'AGENTS.md', '.github/copilot-instructions.md', '.cursorrules'])(
+    "writeProposed n'écrit que le bloc KUATE de %s", async rel => {
+      await fs.outputFile(path.join(cwd, rel), 'MES REGLES\n')
+      const r = await writeProposed(cwd, rel, 'PROPOSITION')
+      expect(r.written).toBe(true)
+      expect(r.backup).not.toBeNull()
+      expect(await fs.readFile(path.join(cwd, rel), 'utf-8'))
+        .toBe('MES REGLES\n\n<!-- kuate:start -->\nPROPOSITION\n<!-- kuate:end -->\n')
+    })
+
   it('writeProposed refuse sans rien créer', async () => {
     expect((await writeProposed(cwd, '../dehors.txt', 'x')).written).toBe(false)
     expect(await fs.pathExists(path.join(cwd, '..', 'dehors.txt'))).toBe(false)
