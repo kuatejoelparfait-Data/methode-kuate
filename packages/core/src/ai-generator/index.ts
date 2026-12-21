@@ -4,7 +4,8 @@ import fs from 'fs-extra'
 import { buildSpecReviewPrompt, parseReviewIssues } from '../spec/format.js'
 import type { SpecReviewIssue } from '../spec/format.js'
 import type { SpecPhase } from '../spec/types.js'
-import { TruncatedResponseError, maxTokensFor } from './limits.js'
+import { IncompleteResponseError, maxTokensFor, anthropicText, openaiText } from './limits.js'
+import type { AnthropicMessage, OpenAiCompletion } from './limits.js'
 
 export * from './limits.js'
 
@@ -229,8 +230,7 @@ async function callAnthropic(prompt: string, model: string): Promise<GeneratedCo
     throw new Error(`Anthropic API ${response.status}: ${err.slice(0, 200)}`)
   }
 
-  const data = await response.json() as { content: Array<{ text: string }> }
-  const text = (data.content[0]?.text ?? '').trim()
+  const text = anthropicText(await response.json() as AnthropicMessage, 2048)
 
   try {
     return JSON.parse(text) as GeneratedContext
@@ -265,8 +265,7 @@ async function callOpenAI(prompt: string, model: string): Promise<GeneratedConte
     throw new Error(`OpenAI API ${response.status}: ${err.slice(0, 200)}`)
   }
 
-  const data = await response.json() as { choices: Array<{ message: { content: string } }> }
-  const text = (data.choices[0]?.message?.content ?? '').trim()
+  const text = openaiText(await response.json() as OpenAiCompletion, 2048)
 
   try {
     return JSON.parse(text) as GeneratedContext
@@ -413,10 +412,7 @@ async function callJsonAnthropic(prompt: string, model: string, apiKey: string):
     const err = await response.text()
     throw new Error(`Anthropic API ${response.status}: ${err.slice(0, 200)}`)
   }
-  const data = await response.json() as { content: Array<{ text: string }>; stop_reason?: string }
-  if (data.stop_reason === 'max_tokens') throw new TruncatedResponseError(maxTokensFor(model))
-  const text = (data.content[0]?.text ?? '').trim()
-  return safeParseJson(text)
+  return safeParseJson(anthropicText(await response.json() as AnthropicMessage, maxTokensFor(model)))
 }
 
 async function callJsonOpenAI(prompt: string, model: string, apiKey: string): Promise<unknown> {
@@ -437,9 +433,7 @@ async function callJsonOpenAI(prompt: string, model: string, apiKey: string): Pr
     const err = await response.text()
     throw new Error(`OpenAI API ${response.status}: ${err.slice(0, 200)}`)
   }
-  const data = await response.json() as { choices: Array<{ message: { content: string }; finish_reason?: string }> }
-  if (data.choices[0]?.finish_reason === 'length') throw new TruncatedResponseError(maxTokensFor(model))
-  return safeParseJson(data.choices[0]?.message?.content ?? '{}')
+  return safeParseJson(openaiText(await response.json() as OpenAiCompletion, maxTokensFor(model)))
 }
 
 // ── Next suggestions — what to do next in the project ────────────────────────
@@ -651,8 +645,8 @@ export async function reviewCodeOutput(
       fixInstructions: r.fixInstructions ?? '',
     }
   } catch (err) {
-    // Une revue coupée ne vaut pas approbation
-    if (err instanceof TruncatedResponseError) throw err
+    // Une revue incomplète ne vaut pas approbation
+    if (err instanceof IncompleteResponseError) throw err
     // Review failed → approve by default to not block pipeline
     return { approved: true, issues: [], fixInstructions: '' }
   }

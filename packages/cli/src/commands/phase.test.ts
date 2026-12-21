@@ -45,9 +45,9 @@ describe('phase T autonome : revue coupée', () => {
     const task = { id: 'task-01', title: 'API', agentId: 'dev-senior', description: 'Génère le code', phase: 'T' }
     const code = '```ts\n// src/a.ts\n' + 'export const a = 1\n'.repeat(10) + '```\n'
     const replies = [
-      () => Response.json({ stop_reason: 'end_turn', content: [{ text: JSON.stringify({ tasks: [task] }) }] }),
-      () => new Response(`data: ${JSON.stringify({ type: 'content_block_delta', delta: { type: 'text_delta', text: code } })}\n\n`),
-      () => Response.json({ stop_reason: 'max_tokens', content: [{ text: '{' }] }),
+      () => Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ tasks: [task] }) }] }),
+      () => new Response(`data: ${JSON.stringify({ type: 'content_block_delta', delta: { type: 'text_delta', text: code } })}\n\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n`),
+      () => Response.json({ stop_reason: 'max_tokens', content: [{ type: 'text', text: '{' }] }),
     ]
     vi.stubGlobal('fetch', vi.fn(async () => replies.shift()!()))
     answers.select = ['autonomous', 'auto']
@@ -55,6 +55,9 @@ describe('phase T autonome : revue coupée', () => {
     await phaseCommand(cwd, 'T')
 
     expect(messages.join('\n')).toContain("Réponse de l'IA coupée (limite de 16000 tokens)")
+    expect(messages.join('\n')).toContain('fichiers déjà écrits, non revus : src/a.ts')
+    expect(messages.join('\n')).not.toContain("rien n'a été écrit")
+    expect(await fs.pathExists(path.join(cwd, 'src', 'a.ts'))).toBe(true)
     const memory = await fs.readFile(path.join(cwd, '.kuate', 'context', 'memory.md'), 'utf-8')
     expect(memory).not.toContain('termine')
   })

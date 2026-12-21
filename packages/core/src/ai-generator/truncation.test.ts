@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'fs-extra'
-import { reviewSpecDocument, reviewCodeOutput, planProjectTasks, TruncatedResponseError, maxTokensFor } from './index.js'
+import { reviewSpecDocument, reviewCodeOutput, planProjectTasks, generateContextWithAI, TruncatedResponseError, InterruptedResponseError, maxTokensFor } from './index.js'
 import type { AiConfig } from './index.js'
 import { runAgent } from './runner.js'
 
@@ -33,6 +33,7 @@ describe('réponses coupées', () => {
 
   afterEach(async () => {
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
     await fs.remove(cwd)
   })
 
@@ -40,6 +41,7 @@ describe('réponses coupées', () => {
 
   it('maxTokensFor borne gpt-4-turbo à 4096, 16000 sinon', () => {
     expect(maxTokensFor('gpt-4-turbo')).toBe(4096)
+    expect(maxTokensFor('gpt-4-turbo-2024-04-09')).toBe(4096)
     expect(maxTokensFor('claude-haiku-4-5-20251001')).toBe(16000)
   })
 
@@ -68,7 +70,7 @@ describe('réponses coupées', () => {
   })
 
   it('rejette une réponse JSON Anthropic coupée', async () => {
-    const fetchMock = stubFetch(() => Response.json({ stop_reason: 'max_tokens', content: [{ text: '{"issues":[' }] }))
+    const fetchMock = stubFetch(() => Response.json({ stop_reason: 'max_tokens', content: [{ type: 'text', text: '{"issues":[' }] }))
     await expect(reviewSpecDocument({ phase: 'K', reviewerPrompt: 'r', doc: 'd' }, ANTHROPIC))
       .rejects.toThrow(TruncatedResponseError)
     expect(sentBody(fetchMock).max_tokens).toBe(16000)
@@ -80,7 +82,65 @@ describe('réponses coupées', () => {
   })
 
   it("reviewCodeOutput n'approuve pas une revue coupée", async () => {
-    stubFetch(() => Response.json({ stop_reason: 'max_tokens', content: [{ text: '{' }] }))
+    stubFetch(() => Response.json({ stop_reason: 'max_tokens', content: [{ type: 'text', text: '{' }] }))
     await expect(reviewCodeOutput('code', 'tâche', ANTHROPIC)).rejects.toThrow(TruncatedResponseError)
+  })
+
+  const openaiDelta = { choices: [{ delta: { content: 'début' }, finish_reason: null }] }
+
+  it.each([
+    ['Anthropic : événement error', ANTHROPIC, [textDelta, { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }], 'Overloaded'],
+    ['OpenAI : charge utile error', OPENAI, [openaiDelta, { error: { message: 'server_error' } }], 'server_error'],
+    ['Anthropic : flux fermé sans stop_reason', ANTHROPIC, [textDelta], 'fin du flux'],
+    ['OpenAI : flux fermé sans finish_reason', OPENAI, [openaiDelta], 'fin du flux'],
+  ])('rejette un flux interrompu (%s)', async (_name, config, events, detail) => {
+    stubFetch(() => sse(...events))
+    const promise = run(config)
+    await expect(promise).rejects.toThrow(InterruptedResponseError)
+    await expect(promise).rejects.toThrow("Réponse de l'IA interrompue")
+    await expect(promise).rejects.toThrow(detail)
+  })
+
+  it('rejette une connexion coupée en cours de flux', async () => {
+    stubFetch(() => new Response(new ReadableStream({ pull: c => c.error(new TypeError('terminated')) })))
+    await expect(run(ANTHROPIC)).rejects.toThrow(InterruptedResponseError)
+  })
+
+  it('lit le dernier événement sans saut de ligne final', async () => {
+    stubFetch(() => new Response(`data: ${JSON.stringify(textDelta)}\n\ndata: ${JSON.stringify(stopped('end_turn'))}`))
+    await expect(run(ANTHROPIC)).resolves.toMatchObject({ content: 'début' })
+  })
+
+  it('traite model_context_window_exceeded comme une coupure', async () => {
+    stubFetch(() => sse(textDelta, stopped('model_context_window_exceeded')))
+    await expect(run(ANTHROPIC)).rejects.toThrow(TruncatedResponseError)
+    stubFetch(() => Response.json({ stop_reason: 'model_context_window_exceeded', content: [{ type: 'text', text: '{}' }] }))
+    await expect(reviewCodeOutput('code', 'tâche', ANTHROPIC)).rejects.toThrow(TruncatedResponseError)
+  })
+
+  it('lit le premier bloc texte, après un bloc de réflexion', async () => {
+    stubFetch(() => Response.json({ stop_reason: 'end_turn', content: [
+      { type: 'thinking', thinking: '…' },
+      { type: 'text', text: '{"approved":false,"issues":["x"]}' },
+    ] }))
+    await expect(reviewCodeOutput('code', 'tâche', ANTHROPIC)).resolves.toMatchObject({ approved: false, issues: ['x'] })
+  })
+
+  it.each([
+    ['Anthropic', ANTHROPIC, { stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '…' }] }],
+    ['OpenAI', OPENAI, { choices: [{ finish_reason: 'stop', message: { content: '' } }] }],
+  ])("reviewCodeOutput n'approuve pas un texte vide (%s)", async (_name, config, body) => {
+    stubFetch(() => Response.json(body))
+    await expect(reviewCodeOutput('code', 'tâche', config)).rejects.toThrow(InterruptedResponseError)
+  })
+
+  it.each([
+    ['anthropic', ANTHROPIC, 'ANTHROPIC_API_KEY', { stop_reason: 'max_tokens', content: [{ type: 'text', text: '{}' }] }],
+    ['openai', OPENAI, 'OPENAI_API_KEY', { choices: [{ finish_reason: 'length', message: { content: '{}' } }] }],
+  ])('generateContextWithAI rejette une réponse coupée (%s)', async (_name, config, env, body) => {
+    vi.stubEnv(env, 'sk-test')
+    stubFetch(() => Response.json(body))
+    const ctx = { project: 'demo', method: 'agile', domains: ['dev'], lang: 'fr' }
+    await expect(generateContextWithAI(ctx, config)).rejects.toThrow(TruncatedResponseError)
   })
 })

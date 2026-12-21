@@ -11,6 +11,7 @@ import {
   reviewCodeOutput,
   PROVIDER_LABELS,
   writeOwned,
+  IncompleteResponseError,
 } from '@methode-kuate/core'
 import type { Phase, ProjectTask } from '@methode-kuate/core'
 import { AGENTS_DEV } from '@methode-kuate/agents-dev'
@@ -51,6 +52,14 @@ async function saveMemoryEntry(cwd: string, agentId: string, note: string): Prom
   const memoryPath = path.join(cwd, '.kuate', 'context', 'memory.md')
   const date = new Date().toISOString().split('T')[0]
   await fs.appendFile(memoryPath, `\n## ${date} -- ${agentId}\n\n${note.trim()}\n`)
+}
+
+/** Message d'échec d'une tâche : ne pas annoncer « rien n'a été écrit » si des fichiers l'ont déjà été. */
+function failureMessage(err: unknown, written: string[]): string {
+  const { message } = err as Error
+  if (written.length === 0) return message
+  const reason = err instanceof IncompleteResponseError ? err.reason : message
+  return `${reason} — fichiers déjà écrits, non revus : ${[...new Set(written)].join(', ')}`
 }
 
 // ── Load full project context ─────────────────────────────────────────────────
@@ -435,6 +444,7 @@ async function autonomousPhaseT(
     let output = ''
     let approved = false
     let failed = false
+    const written: string[] = []
     let attempts = 0
     const MAX_ATTEMPTS = 2
 
@@ -461,7 +471,7 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
         })
         output = result.content
       } catch (err) {
-        console.error(chalk.red(`\n  Erreur agent : ${(err as Error).message}`))
+        console.error(chalk.red(`\n  Erreur agent : ${failureMessage(err, written)}`))
         failed = true
         break
       }
@@ -471,14 +481,14 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
       const files = detectReported(output)
       if (files.length > 0) {
         if (autoSave) {
-          allGeneratedFiles.push(...await saveProposed(cwd, files))
+          written.push(...await saveProposed(cwd, files))
         } else {
           const sv = await p.confirm({
             message: `Sauvegarder ${files.length} fichier(s) ?`,
             initialValue: true,
           })
           if (!p.isCancel(sv) && sv) {
-            allGeneratedFiles.push(...await saveProposed(cwd, files))
+            written.push(...await saveProposed(cwd, files))
           }
         }
       }
@@ -490,7 +500,7 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
         try {
           review = await reviewCodeOutput(output, task.description, aiConfig, config.lang)
         } catch (err) {
-          reviewSpin.stop(chalk.red(`Revue impossible : ${(err as Error).message}`))
+          reviewSpin.stop(chalk.red(`Revue impossible : ${failureMessage(err, written)}`))
           failed = true
           break
         }
@@ -514,6 +524,8 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
 
       attempts++
     }
+
+    allGeneratedFiles.push(...written)
 
     if (modeChoice === 'supervised' && i < tasks.length - 1) {
       const cont = await p.confirm({

@@ -3,7 +3,7 @@ import fs from 'fs-extra'
 import type { AiConfig } from './index.js'
 import { readCycle } from '../cycle/index.js'
 import { parseFences } from '../spec/extract.js'
-import { TruncatedResponseError, maxTokensFor } from './limits.js'
+import { TruncatedResponseError, InterruptedResponseError, maxTokensFor, isCut } from './limits.js'
 
 export interface RunAgentOptions {
   agentId: string
@@ -103,6 +103,45 @@ async function loadMemoryContext(cwd: string): Promise<string> {
 
 // ── SSE streaming parsers ─────────────────────────────────────────────────────
 
+/** Passe chaque charge utile JSON du flux à `onData`, dernière ligne comprise. */
+async function readSse(response: Response, onData: (payload: unknown) => void): Promise<void> {
+  const reader = response.body!.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let done = false
+
+  while (!done) {
+    let value: Uint8Array | undefined
+    try {
+      ({ done, value } = await reader.read())
+    } catch (err) {
+      throw new InterruptedResponseError((err as Error).message)
+    }
+    buffer += done ? `${decoder.decode()}\n` : decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue
+      const data = line.slice(6).trim()
+      if (data === '[DONE]') continue
+      let payload: unknown
+      try {
+        payload = JSON.parse(data)
+      } catch {
+        continue // ligne SSE non JSON
+      }
+      onData(payload)
+    }
+  }
+}
+
+/** La réponse n'est complète que si le provider a annoncé une fin normale. */
+function assertComplete(stopReason: string | null, model: string): void {
+  if (!stopReason) throw new InterruptedResponseError('fin du flux avant la fin de la réponse')
+  if (isCut(stopReason)) throw new TruncatedResponseError(maxTokensFor(model))
+}
+
 async function streamAnthropic(
   apiKey: string,
   model: string,
@@ -131,41 +170,27 @@ async function streamAnthropic(
     throw new Error(`Anthropic API ${response.status}: ${err.slice(0, 300)}`)
   }
 
-  const reader = response.body!.getReader()
-  const decoder = new TextDecoder()
   let fullContent = ''
-  let buffer = ''
-  let truncated = false
+  let stopReason: string | null = null
 
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() ?? ''
-
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue
-      const data = line.slice(6).trim()
-      if (data === '[DONE]') continue
-      try {
-        const parsed = JSON.parse(data) as {
-          type: string
-          delta?: { type: string; text?: string; stop_reason?: string }
-        }
-        if (parsed.delta?.stop_reason === 'max_tokens') truncated = true
-        if (parsed.type === 'content_block_delta' && parsed.delta?.type === 'text_delta') {
-          const chunk = parsed.delta.text ?? ''
-          fullContent += chunk
-          onChunk(chunk)
-        }
-      } catch {
-        // Ignore parse errors on non-JSON SSE lines
-      }
+  await readSse(response, payload => {
+    const event = payload as {
+      type: string
+      delta?: { type?: string; text?: string; stop_reason?: string | null }
+      error?: { type?: string; message?: string }
     }
-  }
+    if (event.type === 'error') {
+      throw new InterruptedResponseError(event.error?.message ?? event.error?.type ?? 'erreur du provider')
+    }
+    stopReason = event.delta?.stop_reason ?? stopReason
+    if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
+      const chunk = event.delta.text ?? ''
+      fullContent += chunk
+      onChunk(chunk)
+    }
+  })
 
-  if (truncated) throw new TruncatedResponseError(maxTokensFor(model))
+  assertComplete(stopReason, model)
   return fullContent
 }
 
@@ -198,40 +223,24 @@ async function streamOpenAI(
     throw new Error(`OpenAI API ${response.status}: ${err.slice(0, 300)}`)
   }
 
-  const reader = response.body!.getReader()
-  const decoder = new TextDecoder()
   let fullContent = ''
-  let buffer = ''
-  let truncated = false
+  let stopReason: string | null = null
 
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() ?? ''
-
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue
-      const data = line.slice(6).trim()
-      if (data === '[DONE]') continue
-      try {
-        const parsed = JSON.parse(data) as {
-          choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>
-        }
-        if (parsed.choices?.[0]?.finish_reason === 'length') truncated = true
-        const chunk = parsed.choices?.[0]?.delta?.content ?? ''
-        if (chunk) {
-          fullContent += chunk
-          onChunk(chunk)
-        }
-      } catch {
-        // Ignore non-JSON SSE lines
-      }
+  await readSse(response, payload => {
+    const event = payload as {
+      choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>
+      error?: { message?: string }
     }
-  }
+    if (event.error) throw new InterruptedResponseError(event.error.message ?? 'erreur du provider')
+    stopReason = event.choices?.[0]?.finish_reason ?? stopReason
+    const chunk = event.choices?.[0]?.delta?.content ?? ''
+    if (chunk) {
+      fullContent += chunk
+      onChunk(chunk)
+    }
+  })
 
-  if (truncated) throw new TruncatedResponseError(maxTokensFor(model))
+  assertComplete(stopReason, model)
   return fullContent
 }
 
