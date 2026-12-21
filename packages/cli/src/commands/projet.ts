@@ -710,7 +710,7 @@ async function runPhaseT(
   })
   if (p.isCancel(confirmPlan) || !confirmPlan) return
 
-  const FILE_FORMAT = `\n\nIMPORTANT — Format obligatoire pour chaque fichier :\n\`\`\`typescript\n// chemin/exact/fichier.ts\n...code complet...\n\`\`\`\nUn bloc par fichier. Le chemin TOUJOURS en premiere ligne du bloc.`
+  const FILE_FORMAT = `\n\nIMPORTANT — Format obligatoire pour chaque fichier :\n\`\`\`typescript\n// chemin/exact/fichier.ts\n...code complet...\n\`\`\`\nUn bloc par fichier. Le chemin TOUJOURS en premiere ligne du bloc.\nEntoure les documents Markdown de CINQ backticks.`
 
   const allGeneratedFiles: string[] = []
 

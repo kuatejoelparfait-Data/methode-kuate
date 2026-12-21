@@ -2,6 +2,7 @@ import path from 'node:path'
 import fs from 'fs-extra'
 import type { AiConfig } from './index.js'
 import { readCycle } from '../cycle/index.js'
+import { parseFences } from '../spec/extract.js'
 
 export interface RunAgentOptions {
   agentId: string
@@ -59,6 +60,7 @@ export interface JwtPayload {
 NE PAS mettre de texte entre le \`\`\` et le chemin.
 NE PAS mettre le chemin après le code.
 Le chemin TOUJOURS en première ligne avec // ou #.
+Entoure les documents Markdown de CINQ backticks (ils contiennent des blocs de code).
 
 Réponds directement avec le code — pas de préambule.
 Après tous les blocs de code, résume les commandes d'installation si nécessaires.`
@@ -228,51 +230,40 @@ async function streamOpenAI(
 
 // ── File detection ────────────────────────────────────────────────────────────
 
+// Chemin en commentaire : 1re ligne du bloc, puis (// ou # sans indentation) 2e ou 3e ligne.
+const FIRST_LINE_PATH = /^\s*(?:\/\/|#|<!--|\/\*)\s*([\w./\\-]+\.\w+)\s*(?:-->|\*\/)?\s*$/
+const LATER_LINE_PATH = /^(?:\/\/|#)\s*([\w./\\-]+\.\w+)\s*$/
+// Chemin avant le bloc : titre, ligne en gras, ou chemin seul (éventuellement après « libellé : »).
+const BEFORE_PATHS = [
+  /^#{1,6}\s+(?:.*?[\s`*(])?([\w./\\-]+\.\w+)[`*)]*\s*:?$/,
+  /\*\*`?([\w./\\-]+\.\w+)`?\s*:?\*\*\s*:?$/,
+  /^(?:[-+*]\s+|\d+\.\s+)?(?:.*:[*\s]*)?[`*]*([\w./\\-]+\.\w+)[`*]*\s*:?$/,
+]
+
 export function detectFilesInOutput(content: string): DetectedFile[] {
-  const files: DetectedFile[] = []
+  const found: (DetectedFile & { rank: number })[] = []
+
+  for (const { info, body, before } of parseFences(content).fences) {
+    const language = /^\w+/.exec(info)?.[0] ?? 'text'
+    const add = (rank: number, filename: string, lines: string[]) =>
+      found.push({ rank, filename, content: lines.join('\n').trim(), language })
+
+    const first = FIRST_LINE_PATH.exec(body[0] ?? '')
+    if (first) { add(1, first[1], body.slice(1)); continue }
+
+    const title = BEFORE_PATHS.map(re => re.exec(before)).find(Boolean)
+    if (title) { add(2, title[1], body); continue }
+
+    const at = body.findIndex((line, i) => i > 0 && i < 3 && LATER_LINE_PATH.test(line))
+    if (at > 0) add(3, LATER_LINE_PATH.exec(body[at])![1], body.filter((_, i) => i !== at))
+  }
+
+  // Le chemin le plus explicite l'emporte quand deux blocs désignent le même fichier.
   const seen = new Set<string>()
-
-  // Pattern 1 — chemin en 1ère ligne du bloc : ```lang\n// path/file.ext\n...code...```
-  const pattern1 = /```(\w+)?\n(?:\/\/|#)\s*([\w./\\-]+\.[\w]+)\n([\s\S]*?)```/g
-  let match: RegExpExecArray | null
-
-  while ((match = pattern1.exec(content)) !== null) {
-    const language = match[1] ?? 'text'
-    const filename = match[2].trim()
-    const code = match[3].trim()
-    if (filename && code && !seen.has(filename)) {
-      seen.add(filename)
-      files.push({ filename, content: code, language })
-    }
-  }
-
-  // Pattern 2 — chemin comme titre avant le bloc : "**src/auth/middleware.ts**\n```lang\n...code...```"
-  // ou "### src/auth/middleware.ts\n```lang\n...code...```"
-  const pattern2 = /(?:#{1,3}\s+|`{0,1}\*{0,2})([\w./\\-]+\.[\w]+)\*{0,2}`{0,1}\s*\n```(\w+)?\n([\s\S]*?)```/g
-  while ((match = pattern2.exec(content)) !== null) {
-    const filename = match[1].trim()
-    const language = match[2] ?? 'text'
-    const code = match[3].trim()
-    if (filename && code && !seen.has(filename)) {
-      seen.add(filename)
-      files.push({ filename, content: code, language })
-    }
-  }
-
-  // Pattern 3 — commentaire dans les 3 premières lignes du bloc (pas forcément ligne 1)
-  const pattern3 = /```(\w+)?\n((?:[^\n]*\n){0,3}?)(?:\/\/|#)\s*([\w./\\-]+\.[\w]+)\n([\s\S]*?)```/g
-  while ((match = pattern3.exec(content)) !== null) {
-    const language = match[1] ?? 'text'
-    const preamble = match[2] ?? ''
-    const filename = match[3].trim()
-    const code = (preamble + '// ' + match[3] + '\n' + match[4]).trim()
-    if (filename && match[4].trim() && !seen.has(filename)) {
-      seen.add(filename)
-      files.push({ filename, content: match[4].trim(), language })
-    }
-  }
-
-  return files
+  return found
+    .sort((a, b) => a.rank - b.rank)
+    .filter(f => f.content && !seen.has(f.filename) && seen.add(f.filename))
+    .map(({ filename, content, language }) => ({ filename, content, language }))
 }
 
 // ── Main runner ───────────────────────────────────────────────────────────────
