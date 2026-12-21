@@ -52,6 +52,30 @@ describe('exports', () => {
   })
 
   it.each([
+    ['build', () => buildCommand(cwd, 'claude')],
+    ['spec export', () => specExportCommand(cwd, { target: 'claude', force: true })],
+  ])('%s refuse un fichier non UTF-8 sans annoncer de succès', async (_name, run) => {
+    const bytes = Buffer.from('Règles\n', 'latin1')
+    await fs.writeFile(path.join(cwd, 'CLAUDE.md'), bytes)
+    const lines: string[] = []
+    const capture = (...args: unknown[]) => { lines.push(args.join(' ')); return true }
+    vi.spyOn(console, 'log').mockImplementation(capture)
+    vi.spyOn(console, 'error').mockImplementation(capture)
+    vi.spyOn(process.stderr, 'write').mockImplementation(capture)
+    try {
+      await run()
+      expect(process.exitCode).toBe(1)
+    } finally {
+      process.exitCode = 0
+    }
+    expect(await fs.readFile(path.join(cwd, 'CLAUDE.md'))).toEqual(bytes)
+    const out = lines.join('\n')
+    expect(out).toContain('UTF-8')
+    expect(out).not.toContain('Passation prête')
+    expect(out).not.toContain('Export claude →')
+  })
+
+  it.each([
     ['chatgpt', 'chatgpt-instructions.json'],
     ['gemini', 'gemini-gem.md'],
     ['pack', 'kuate-pack-demo.md'],

@@ -162,6 +162,11 @@ async function exportPhaseTForExternalTool(
 
   let outputPath = ''
   let content = ''
+  const backups: string[] = []
+  const save = async (rel: string, text: string): Promise<void> => {
+    const { backup } = await writeOwned(cwd, rel, text)
+    if (backup) backups.push(backup)
+  }
 
   if (toolChoice === 'claude-code') {
     // AGENTS.md pour Claude Code (lu automatiquement par `claude`)
@@ -191,12 +196,12 @@ async function exportPhaseTForExternalTool(
       agentPromptsMd,
     ].join('\n')
 
-    await writeOwned(cwd, '.claude/AGENTS.md', agentsMd)
+    await save('.claude/AGENTS.md', agentsMd)
     outputPath = '.claude/AGENTS.md'
 
     // Aussi KUATE-phase-T.md a la racine
     content = agentsMd
-    await writeOwned(cwd, 'KUATE-phase-T.md', content)
+    await save('KUATE-phase-T.md', content)
     outputPath = '.claude/AGENTS.md + KUATE-phase-T.md'
 
   } else if (toolChoice === 'cursor') {
@@ -221,7 +226,7 @@ async function exportPhaseTForExternalTool(
       ``,
       agentPromptsMd,
     ].join('\n')
-    await writeOwned(cwd, outputPath, content)
+    await save(outputPath, content)
 
   } else if (toolChoice === 'codex') {
     outputPath = 'KUATE-phase-T.md'
@@ -240,7 +245,7 @@ async function exportPhaseTForExternalTool(
       ``,
       agentPromptsMd,
     ].join('\n')
-    await writeOwned(cwd, outputPath, content)
+    await save(outputPath, content)
 
   } else {
     // generic
@@ -260,11 +265,12 @@ async function exportPhaseTForExternalTool(
       ``,
       agentPromptsMd,
     ].join('\n')
-    await writeOwned(cwd, outputPath, content)
+    await save(outputPath, content)
   }
 
   console.log()
   p.log.success(chalk.green(`Fichier(s) genere(s) : ${outputPath}`))
+  for (const backup of backups) console.log(chalk.dim(`  Ancienne version : ${backup}`))
   console.log()
 
   if (toolChoice === 'claude-code') {

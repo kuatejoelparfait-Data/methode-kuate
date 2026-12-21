@@ -130,10 +130,15 @@ export async function specExportCommand(cwd: string, opts: { target: ExportTarge
   const instructionsFile = EXPORT_FILES[opts.target]
   // Les règles Cursor (.mdc) appartiennent à KUATE et commencent par leur frontmatter : pas de bloc.
   const writeInstructions = opts.target === 'cursor' ? writeOwned : writeManaged
-  const { backup } = await writeInstructions(cwd, instructionsFile, buildToolInstructions(opts.target, files, config.project))
+  const instructions = await writeInstructions(cwd, instructionsFile, buildToolInstructions(opts.target, files, config.project))
+  if (!instructions.written) {
+    console.error(chalk.red(`  Passation incomplète : ${instructions.reason}`))
+    process.exitCode = 1
+    return
+  }
   const written: Array<[string, string | null]> = [
     [SPEC_PATHS.implement, await writeWithBackup(cwd, SPEC_PATHS.implement, buildImplementGuide(files, config.project))],
-    [instructionsFile, backup],
+    [instructionsFile, instructions.backup],
   ]
 
   console.log()

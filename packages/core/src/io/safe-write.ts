@@ -20,6 +20,8 @@ export interface WriteResult {
   path: string
   written: boolean
   backup: string | null
+  /** Message à montrer quand `written` est faux. */
+  reason?: string
 }
 
 /** Ni remontée (`..`) ni dossier protégé. Windows ignore la casse, les points et les espaces finaux. */

@@ -117,7 +117,12 @@ export async function buildCommand(cwd: string, target: string): Promise<void> {
     case 'pack': content = await buildClaude(cwd, config); break
   }
 
-  const { backup } = await (tc.managed ? writeManaged : writeOwned)(cwd, rel, content)
+  const { written, backup, reason } = await (tc.managed ? writeManaged : writeOwned)(cwd, rel, content)
+  if (!written) {
+    spin.fail(chalk.red(reason))
+    process.exitCode = 1
+    return
+  }
 
   spin.succeed(chalk.green(`Export ${target} → ${chalk.bold(path.relative(cwd, outputPath))}`))
   console.log()

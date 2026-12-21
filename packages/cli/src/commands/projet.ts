@@ -30,7 +30,7 @@ import {
   writeManaged,
   writeOwned,
 } from '@methode-kuate/core'
-import type { Phase } from '@methode-kuate/core'
+import type { Phase, WriteResult } from '@methode-kuate/core'
 import { AGENTS_DEV } from '@methode-kuate/agents-dev'
 import { AGENTS_BUSINESS } from '@methode-kuate/agents-business'
 import { AGENTS_CONTENT } from '@methode-kuate/agents-content'
@@ -415,11 +415,22 @@ async function exportToExternalTool(
   const contextContent = await buildContextContent(cwd, config, generatedDocs)
   const analysisPrompt = buildAnalysisPrompt(config.project, config.method, config.lang)
 
+  // Refus (fichier non UTF-8) : le dire et ne rien annoncer ni lancer.
+  const saved = ({ written, backup, reason }: WriteResult): boolean => {
+    if (!written) {
+      p.log.error(chalk.red(reason))
+      process.exitCode = 1
+    } else if (backup) {
+      console.log(chalk.dim(`  Ancienne version : ${backup}`))
+    }
+    return written
+  }
+
   if (toolChoice === 'claude-code') {
     // CLAUDE.md = fichier lu automatiquement par Claude Code à l'ouverture
-    await writeManaged(cwd, 'CLAUDE.md', contextContent)
+    if (!saved(await writeManaged(cwd, 'CLAUDE.md', contextContent))) return
     // Aussi dans .claude/ pour les sous-agents
-    await writeOwned(cwd, '.claude/AGENTS.md', contextContent)
+    saved(await writeOwned(cwd, '.claude/AGENTS.md', contextContent))
 
     p.log.success(chalk.green('CLAUDE.md + .claude/AGENTS.md generes'))
     console.log()
@@ -447,7 +458,7 @@ async function exportToExternalTool(
 
   } else if (toolChoice === 'cursor') {
     const cursorContent = `---\ndescription: Contexte KUATE — ${config.project}\nalwaysApply: true\n---\n\n` + contextContent
-    await writeOwned(cwd, '.cursor/rules/kuate.md', cursorContent)
+    saved(await writeOwned(cwd, '.cursor/rules/kuate.md', cursorContent))
 
     p.log.success(chalk.green('.cursor/rules/kuate.md genere — chargé automatiquement par Cursor'))
     console.log()
@@ -470,7 +481,7 @@ async function exportToExternalTool(
 
   } else if (toolChoice === 'codex') {
     // AGENTS.md = convention OpenAI Codex pour le contexte
-    await writeManaged(cwd, 'AGENTS.md', contextContent)
+    if (!saved(await writeManaged(cwd, 'AGENTS.md', contextContent))) return
 
     p.log.success(chalk.green('AGENTS.md genere — lu automatiquement par Codex CLI'))
     console.log()
@@ -491,7 +502,7 @@ async function exportToExternalTool(
     }
 
   } else {
-    await writeOwned(cwd, 'KUATE-context.md', contextContent)
+    saved(await writeOwned(cwd, 'KUATE-context.md', contextContent))
     p.log.success(chalk.green('KUATE-context.md genere'))
     console.log()
     console.log(chalk.dim('  Copiez ce fichier dans votre outil IA.'))
