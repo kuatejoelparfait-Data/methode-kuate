@@ -10,6 +10,7 @@ Auteur : KUATE JOEL PARFAIT — [LinkedIn](https://www.linkedin.com/in/joelparfa
 Licence : CC BY-NC-ND 4.0 — Usage personnel, partage autorisé, modifications et usage commercial interdits  
 Version : 1.3.0
 
+**→ [Guide du débutant : comprendre KUATE en schémas](docs/GUIDE-DEBUTANT.md)**  
 **→ [Tutoriel débutant : votre premier projet de A à Z](docs/TUTORIEL-DEBUTANT.md)** (45 min, cas d'usage guidé)  
 **→ [Tutoriel complet — toutes les commandes](docs/TUTORIEL.md)**  
 **→ [Scénario concret : LexiFlow SaaS de A à Z](docs/SCENARIO.md)**  
@@ -38,6 +39,80 @@ Points forts :
 - **Multi-provider** : Claude (Anthropic) ou GPT (OpenAI), clés modifiables à tout moment, choix du provider avant chaque exécution.
 - **Garde-fous** : les fichiers remplacés par l'IA ou par un export sont d'abord sauvegardés, et certains dossiers sont interdits à l'IA (voir [Ce que KUATE écrit dans votre projet](#ce-que-kuate-écrit-dans-votre-projet)).
 - **Multilinguisme natif** : FR/EN, extensible par la communauté.
+
+---
+
+## Pour débuter
+
+**En deux phrases.** KUATE fait écrire un cahier des charges complet à plusieurs assistants IA qui se relisent entre eux, puis vérifie automatiquement qu'il ne manque rien. Ce cahier est ensuite remis à un outil de code (Claude Code, Copilot, Cursor) qui construit l'application.
+
+```mermaid
+flowchart TD
+    IDEE["Votre idée, en quelques phrases"] --> INIT["kuate init<br/>on installe l'équipe d'assistants"]
+    INIT --> K
+
+    subgraph PLAN["kuate spec : le plan s'écrit phase par phase"]
+        direction TB
+        K["K : quoi<br/>un assistant écrit les besoins"] --> U["U : dans quel ordre<br/>un assistant liste les tâches"]
+        U --> A["A : comment<br/>un assistant choisit l'architecture"]
+    end
+
+    A --> RELECTURE["D'autres assistants relisent<br/>et signalent les oublis"]
+    RELECTURE --> QUESTIONS["KUATE vous pose les questions<br/>qui restent ouvertes"]
+    QUESTIONS --> PORTE{"Contrôle automatique<br/>rien ne manque ?"}
+    PORTE -- "non" --> PLAN
+    PORTE -- "oui" --> EXPORT["kuate spec export<br/>une fiche par tâche"]
+    EXPORT --> CODE["Claude Code, Copilot ou Cursor<br/>écrit le code tâche par tâche"]
+```
+
+### Exemple complet
+
+Une graphiste freelance veut une application de factures. Dans un dossier vide :
+
+```bash
+kuate config ai                  # 1. votre clé API (Claude ou OpenAI), rangée hors du projet
+kuate init                       # 2. 6 questions ; à l'étape 6 : sélection manuelle, « Dev + Business »
+kuate spec                       # 3. phase K : les besoins (vous répondez aux questions ouvertes)
+kuate spec                       # 4. phase U : les tâches
+kuate spec                       # 5. phase A : l'architecture
+kuate spec analyze               # 6. contrôle automatique
+kuate spec export --target claude  # 7. fiches de tâche + CLAUDE.md pour l'outil de code
+```
+
+Ce que vous voyez à la fin :
+
+```
+  K  Knower     complète
+  U  Unifier    complète
+  A  Architect  complète
+
+  Porte passée (0 avertissement(s)). Rapport : docs/analysis.md
+```
+
+Et ce que contiennent les documents (extraits) :
+
+```markdown
+docs/specs.md
+### US-002 — Création de facture
+- AC-003 (US-002) : Étant donné un client existant, quand je valide le formulaire, alors la facture est enregistrée avec un numéro unique
+
+docs/backlog.md
+### T-002 [P] — Création de facture
+Covers: US-002, AC-003
+Depends: T-001
+Files: src/invoices/create.ts, src/invoices/create.test.ts
+Done when: deux créations successives produisent deux numéros distincts
+
+docs/architecture.md
+## Structure des dossiers
+- `src/invoices/` : factures
+```
+
+Le besoin (`AC-003`) est couvert par une tâche (`T-002`) qui crée des fichiers prévus par l'architecture : c'est ce lien que le contrôle vérifie. Si le besoin change, modifiez le texte dans `docs/specs.md` : `kuate cycle` montre les phases périmées et `kuate spec` les met à jour.
+
+> **Piège n°1.** Si `kuate spec` répond `Agent business-analyst introuvable`, le domaine Business n'a pas été installé à l'étape 6 de `kuate init`. Relancez `kuate init`, choisissez « Réinitialiser », puis la sélection manuelle avec « Dev + Business ».
+
+Pour les schémas d'un projet bien fait, la liste de contrôle et les pièges courants : **[Guide du débutant](docs/GUIDE-DEBUTANT.md)**. Pour le déroulé pas à pas avec un cas concret : **[Tutoriel débutant](docs/TUTORIEL-DEBUTANT.md)**.
 
 ---
 
