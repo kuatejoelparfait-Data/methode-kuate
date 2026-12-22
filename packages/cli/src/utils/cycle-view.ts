@@ -27,7 +27,9 @@ function shortStatus(ps: PhaseStatus): string {
   switch (ps.status) {
     case 'done': return chalk.green('produite')
     case 'validated': return chalk.cyan('validée')
-    case 'stale': return chalk.yellow(`périmée (${ps.staleBecause} modifiée après)`)
+    case 'stale': return chalk.yellow(ps.staleBecause === ps.phase
+      ? 'périmée (documents amont modifiés)'
+      : `périmée (${ps.staleBecause} modifiée après)`)
     case 'skipped': return chalk.dim('sautée')
     default: return chalk.dim(statusLabel('todo'))
   }

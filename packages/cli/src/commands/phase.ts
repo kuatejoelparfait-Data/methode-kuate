@@ -3,14 +3,15 @@ import fs from 'fs-extra'
 import chalk from 'chalk'
 import * as p from '@clack/prompts'
 import {
+  readSpecFiles,
   isKuateProject,
   readConfig,
   readGlobalAiConfig,
   runAgent,
-  detectFilesInOutput,
   planProjectTasks,
   reviewCodeOutput,
   PROVIDER_LABELS,
+  writeOwned,
 } from '@methode-kuate/core'
 import type { Phase, ProjectTask } from '@methode-kuate/core'
 import { AGENTS_DEV } from '@methode-kuate/agents-dev'
@@ -18,6 +19,7 @@ import { AGENTS_BUSINESS } from '@methode-kuate/agents-business'
 import { AGENTS_CONTENT } from '@methode-kuate/agents-content'
 import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import { initI18n } from '../i18n/index.js'
+import { saveProposed, detectReported, failureMessage, recordSnapshots } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -44,12 +46,6 @@ function getInstalledAgentsForPhase(cwd: string, phase: Phase): string[] {
   return PHASE_AGENTS[phase].filter(id =>
     fs.existsSync(path.join(cwd, '.kuate', 'agents', `${id}.md`))
   )
-}
-
-async function saveFile(cwd: string, filename: string, content: string): Promise<void> {
-  const filePath = path.join(cwd, filename)
-  await fs.ensureDir(path.dirname(filePath))
-  await fs.writeFile(filePath, content, 'utf-8')
 }
 
 async function saveMemoryEntry(cwd: string, agentId: string, note: string): Promise<void> {
@@ -166,12 +162,14 @@ async function exportPhaseTForExternalTool(
 
   let outputPath = ''
   let content = ''
+  const backups: string[] = []
+  const save = async (rel: string, text: string): Promise<void> => {
+    const { backup } = await writeOwned(cwd, rel, text)
+    if (backup) backups.push(backup)
+  }
 
   if (toolChoice === 'claude-code') {
     // AGENTS.md pour Claude Code (lu automatiquement par `claude`)
-    const agentsMdPath = path.join(cwd, '.claude', 'AGENTS.md')
-    await fs.ensureDir(path.join(cwd, '.claude'))
-
     const agentsMd = [
       `# Phase T KUATE — ${config.project}`,
       ``,
@@ -198,17 +196,15 @@ async function exportPhaseTForExternalTool(
       agentPromptsMd,
     ].join('\n')
 
-    await fs.writeFile(agentsMdPath, agentsMd, 'utf-8')
+    await save('.claude/AGENTS.md', agentsMd)
     outputPath = '.claude/AGENTS.md'
 
     // Aussi KUATE-phase-T.md a la racine
     content = agentsMd
-    await fs.writeFile(path.join(cwd, 'KUATE-phase-T.md'), content, 'utf-8')
+    await save('KUATE-phase-T.md', content)
     outputPath = '.claude/AGENTS.md + KUATE-phase-T.md'
 
   } else if (toolChoice === 'cursor') {
-    const rulesDir = path.join(cwd, '.cursor', 'rules')
-    await fs.ensureDir(rulesDir)
     outputPath = '.cursor/rules/kuate-phase-t.md'
     content = [
       `---`,
@@ -230,7 +226,7 @@ async function exportPhaseTForExternalTool(
       ``,
       agentPromptsMd,
     ].join('\n')
-    await fs.writeFile(path.join(cwd, outputPath), content, 'utf-8')
+    await save(outputPath, content)
 
   } else if (toolChoice === 'codex') {
     outputPath = 'KUATE-phase-T.md'
@@ -249,7 +245,7 @@ async function exportPhaseTForExternalTool(
       ``,
       agentPromptsMd,
     ].join('\n')
-    await fs.writeFile(path.join(cwd, outputPath), content, 'utf-8')
+    await save(outputPath, content)
 
   } else {
     // generic
@@ -269,11 +265,12 @@ async function exportPhaseTForExternalTool(
       ``,
       agentPromptsMd,
     ].join('\n')
-    await fs.writeFile(path.join(cwd, outputPath), content, 'utf-8')
+    await save(outputPath, content)
   }
 
   console.log()
   p.log.success(chalk.green(`Fichier(s) genere(s) : ${outputPath}`))
+  for (const backup of backups) console.log(chalk.dim(`  Ancienne version : ${backup}`))
   console.log()
 
   if (toolChoice === 'claude-code') {
@@ -438,7 +435,10 @@ async function autonomousPhaseT(
 
     let output = ''
     let approved = false
+    let failed = false
+    const written: string[] = []
     let attempts = 0
+    let remarks: string[] = []
     const MAX_ATTEMPTS = 2
 
     // Instruction de format fichier — obligatoire pour detectFilesInOutput
@@ -452,8 +452,9 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
     while (!approved && attempts < MAX_ATTEMPTS) {
       const taskPrompt = attempts === 0
         ? task.description + FILE_FORMAT_INSTRUCTION
-        : `CORRECTION DEMANDEE -- Reprends et corrige les problemes suivants, en regénérant TOUS les fichiers dans le bon format.\n\nProblemes : ${output.slice(0, 500)}\n\nFix demandé : ${task.description}` + FILE_FORMAT_INSTRUCTION
+        : `CORRECTION DEMANDEE -- Reprends et corrige les problemes suivants, en regénérant TOUS les fichiers dans le bon format.\n\nProblemes relevés par la revue :\n${remarks.map(r => `- ${r}`).join('\n')}\n\nTache : ${task.description}` + FILE_FORMAT_INSTRUCTION
 
+      const seen = await readSpecFiles(cwd)
       try {
         const result = await runAgent({
           agentId: task.agentId,
@@ -464,43 +465,47 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
         })
         output = result.content
       } catch (err) {
-        console.error(chalk.red(`\n  Erreur agent : ${(err as Error).message}`))
+        console.error(chalk.red(`\n  Erreur agent : ${failureMessage(err, written)}`))
+        failed = true
         break
       }
 
       console.log('\n')
 
-      const files = detectFilesInOutput(output)
+      const files = detectReported(output)
+      const before = written.length
       if (files.length > 0) {
         if (autoSave) {
-          for (const f of files) {
-            await saveFile(cwd, f.filename, f.content)
-            console.log(chalk.green(`  ${f.filename}`))
-            allGeneratedFiles.push(f.filename)
-          }
+          written.push(...await saveProposed(cwd, files))
         } else {
           const sv = await p.confirm({
             message: `Sauvegarder ${files.length} fichier(s) ?`,
             initialValue: true,
           })
           if (!p.isCancel(sv) && sv) {
-            for (const f of files) {
-              await saveFile(cwd, f.filename, f.content)
-              allGeneratedFiles.push(f.filename)
-            }
+            written.push(...await saveProposed(cwd, files))
           }
         }
       }
+      await recordSnapshots(cwd, written.slice(before), output, seen)
 
       if (output.length > 100) {
         const reviewSpin = p.spinner()
         reviewSpin.start(`Revue technique (tentative ${attempts + 1}/${MAX_ATTEMPTS})...`)
-        const review = await reviewCodeOutput(output, task.description, aiConfig, config.lang)
+        let review
+        try {
+          review = await reviewCodeOutput(output, task.description, aiConfig, config.lang)
+        } catch (err) {
+          reviewSpin.stop(chalk.red(`Revue impossible : ${failureMessage(err, written)}`))
+          failed = true
+          break
+        }
 
         if (review.approved) {
           reviewSpin.stop(chalk.green('Code valide'))
           approved = true
         } else {
+          remarks = [...review.issues, review.fixInstructions].filter(Boolean)
           reviewSpin.stop(chalk.yellow(`${review.issues.length} probleme(s) identifie(s)`))
           for (const issue of review.issues) {
             console.log(chalk.yellow(`    - ${issue}`))
@@ -517,9 +522,11 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
       attempts++
     }
 
+    allGeneratedFiles.push(...written)
+
     if (modeChoice === 'supervised' && i < tasks.length - 1) {
       const cont = await p.confirm({
-        message: `Tache ${i + 1} terminee. Continuer vers : "${tasks[i + 1].title}" ?`,
+        message: `Tache ${i + 1} ${failed ? 'en echec' : 'terminee'}. Continuer vers : "${tasks[i + 1].title}" ?`,
         initialValue: true,
       })
       if (p.isCancel(cont) || !cont) {
@@ -528,6 +535,7 @@ Le chemin doit être la PREMIÈRE ligne du bloc, en commentaire. Un bloc par fic
       }
     }
 
+    if (failed) continue
     await saveMemoryEntry(cwd, task.agentId, `[Phase T] ${task.title} -- termine`)
     tasksDone++
   }
@@ -607,6 +615,7 @@ async function interactivePhaseLoop(
     console.log()
 
     let result
+    const seen = await readSpecFiles(cwd)
     try {
       result = await runAgent({
         agentId: String(selectedAgent),
@@ -627,17 +636,15 @@ async function interactivePhaseLoop(
     console.log()
 
     // File save
-    const detectedFiles = detectFilesInOutput(result.content)
+    const detectedFiles = detectReported(result.content)
     if (detectedFiles.length > 0) {
       const saveFiles = await p.confirm({
         message: `Sauvegarder ${detectedFiles.length} fichier(s) detecte(s) ?`,
         initialValue: true,
       })
       if (!p.isCancel(saveFiles) && saveFiles) {
-        for (const f of detectedFiles) {
-          await saveFile(cwd, f.filename, f.content)
-          console.log(chalk.green(`    ${f.filename}`))
-        }
+        const regenerated = (['K', 'U', 'A'] as const).filter(s => s === phase)
+        await recordSnapshots(cwd, await saveProposed(cwd, detectedFiles), result.content, seen, regenerated)
         console.log()
       }
     }

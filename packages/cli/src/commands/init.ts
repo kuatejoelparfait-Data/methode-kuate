@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import * as p from '@clack/prompts'
 import chalk from 'chalk'
 import {
+  readSpecFiles,
   initKuateStructure,
   isKuateProject,
   readConfig,
@@ -11,7 +12,7 @@ import {
   filterAgentsForMethodology,
   generateNextSuggestions,
   runAgent,
-  detectFilesInOutput,
+  writeOwned,
   generateAndSaveAgent,
   readGlobalAiConfig,
   writeGlobalAiConfig,
@@ -32,6 +33,7 @@ import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import type { KuateConfig, Lang, MethodologyId, DomainId } from '@methode-kuate/core'
 import { initI18n, t } from '../i18n/index.js'
 import { detectSystemLang } from '../utils/lang.js'
+import { saveProposed, detectReported, recordSnapshots } from '../utils/save.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -334,6 +336,7 @@ and recommended KUATE phase breakdown (K/U/A/T/E). Be concrete and actionable.`
         console.log(chalk.dim('  ' + '─'.repeat(55)))
         console.log()
 
+        const seen = await readSpecFiles(cwd)
         try {
           const res = await runAgent({
             agentId,
@@ -344,19 +347,15 @@ and recommended KUATE phase breakdown (K/U/A/T/E). Be concrete and actionable.`
           })
           console.log('\n')
 
-          const filesFound = detectFilesInOutput(res.content)
+          const filesFound = detectReported(res.content)
           if (filesFound.length > 0) {
-            for (const f of filesFound) {
-              await fs.ensureDir(path.dirname(path.join(cwd, f.filename)))
-              await fs.writeFile(path.join(cwd, f.filename), f.content, 'utf-8')
-              console.log(`    ${chalk.green(f.filename)}`)
-            }
+            await recordSnapshots(cwd, await saveProposed(cwd, filesFound), res.content, seen)
           } else {
             const sv = await p.confirm({ message: 'Sauvegarder dans docs/specs.md ?', initialValue: true })
             if (!p.isCancel(sv) && sv) {
-              await fs.ensureDir(path.join(cwd, 'docs'))
-              await fs.writeFile(path.join(cwd, 'docs', 'specs.md'), res.content, 'utf-8')
-              p.log.success(chalk.green('docs/specs.md cree'))
+              const saved = await saveProposed(cwd, [{ filename: 'docs/specs.md', content: res.content }])
+              await recordSnapshots(cwd, saved, res.content, seen)
+              if (saved.length > 0) p.log.success(chalk.green('docs/specs.md cree'))
             }
           }
         } catch (err) {
@@ -838,14 +837,13 @@ and recommended KUATE phase breakdown (K/U/A/T/E). Be concrete and actionable.`
         { project: projectName, method, domains, lang },
         pendingAiConfig,
       )
-      const contextDir = path.join(cwd, '.kuate', 'context')
       const date = new Date().toISOString().split('T')[0]
       const sections = ['memory', 'architecture', 'business', 'constraints', 'glossary'] as const
       for (const section of sections) {
         const content = generated[section]
         if (content?.trim()) {
           const header = `# ${section.charAt(0).toUpperCase() + section.slice(1)} — ${projectName}\n\n> Généré par IA (${pendingAiConfig.provider} / ${pendingAiConfig.model}) — ${date}\n\n`
-          await fs.writeFile(path.join(contextDir, `${section}.md`), header + content.trim() + '\n', 'utf-8')
+          await writeOwned(cwd, `.kuate/context/${section}.md`, header + content.trim() + '\n')
         }
       }
       aiSpin.stop(chalk.green('Contexte IA généré — 5 fichiers enrichis ✓'))
@@ -939,7 +937,7 @@ and recommended KUATE phase breakdown (K/U/A/T/E). Be concrete and actionable.`
     md += `4. Indiquez la phase KUATE dans laquelle vous travaillez\n\n`
     md += `> 💡 **Conseil** : Mettez à jour ce fichier avec \`kuate memory seed\` après chaque session de travail.\n`
 
-    await fs.writeFile(kuateMdPath, md, 'utf-8')
+    await writeOwned(cwd, 'KUATE.md', md)
     p.log.success(chalk.green('KUATE.md généré — contexte maître du projet ✓'))
   } catch (err) {
     p.log.warn(`KUATE.md non généré : ${(err as Error).message}`)
@@ -1063,6 +1061,7 @@ Use the project context available.`
     console.log()
 
     let result
+    const seen = await readSpecFiles(cwd)
     try {
       result = await runAgent({
         agentId,
@@ -1081,18 +1080,14 @@ Use the project context available.`
     console.log()
 
     // Proposer de sauvegarder les specs
-    const files = detectFilesInOutput(result.content)
+    const files = detectReported(result.content)
     if (files.length > 0) {
       const saveFiles = await p.confirm({
         message: `Sauvegarder ${files.length} fichier(s) de specs dans le projet ?`,
         initialValue: true,
       })
       if (!p.isCancel(saveFiles) && saveFiles) {
-        for (const f of files) {
-          await fs.ensureDir(path.dirname(path.join(cwd, f.filename)))
-          await fs.writeFile(path.join(cwd, f.filename), f.content, 'utf-8')
-          console.log(`    ${chalk.green('✓')} ${f.filename}`)
-        }
+        await recordSnapshots(cwd, await saveProposed(cwd, files), result.content, seen)
       }
     } else {
       // Sauvegarder les specs comme docs/specs.md
@@ -1101,9 +1096,9 @@ Use the project context available.`
         initialValue: true,
       })
       if (!p.isCancel(saveSpec) && saveSpec) {
-        await fs.ensureDir(path.join(cwd, 'docs'))
-        await fs.writeFile(path.join(cwd, 'docs', 'specs.md'), result.content, 'utf-8')
-        p.log.success(chalk.green('Specs sauvegardées dans docs/specs.md'))
+        const saved = await saveProposed(cwd, [{ filename: 'docs/specs.md', content: result.content }])
+        await recordSnapshots(cwd, saved, result.content, seen)
+        if (saved.length > 0) p.log.success(chalk.green('Specs sauvegardées dans docs/specs.md'))
       }
     }
 
@@ -1200,6 +1195,7 @@ Use the project context available.`
     console.log(chalk.dim('  ' + '─'.repeat(55)))
     console.log()
 
+    const seen = await readSpecFiles(cwd)
     try {
       const res = await runAgent({
         agentId: selected.agentId,
@@ -1211,18 +1207,14 @@ Use the project context available.`
 
       console.log('\n')
 
-      const files = detectFilesInOutput(res.content)
+      const files = detectReported(res.content)
       if (files.length > 0) {
         const sv = await p.confirm({
           message: `Sauvegarder ${files.length} fichier(s) dans le projet ?`,
           initialValue: true,
         })
         if (!p.isCancel(sv) && sv) {
-          for (const f of files) {
-            await fs.ensureDir(path.dirname(path.join(cwd, f.filename)))
-            await fs.writeFile(path.join(cwd, f.filename), f.content, 'utf-8')
-            console.log(`    ${chalk.green('✓')} ${f.filename}`)
-          }
+          await recordSnapshots(cwd, await saveProposed(cwd, files), res.content, seen)
         }
       } else {
         // Sauvegarder la réponse si c'est des specs/analyse
@@ -1231,10 +1223,9 @@ Use the project context available.`
           initialValue: true,
         })
         if (!p.isCancel(saveDoc) && saveDoc) {
-          await fs.ensureDir(path.join(cwd, 'docs'))
-          const filename = `${selected.agentId}-${new Date().toISOString().split('T')[0]}.md`
-          await fs.writeFile(path.join(cwd, 'docs', filename), res.content, 'utf-8')
-          p.log.success(chalk.green(`Sauvegardé dans docs/${filename}`))
+          const filename = `docs/${selected.agentId}-${new Date().toISOString().split('T')[0]}.md`
+          const saved = await saveProposed(cwd, [{ filename, content: res.content }])
+          if (saved.length > 0) p.log.success(chalk.green(`Sauvegardé dans ${saved[0]}`))
         }
       }
     } catch (err) {

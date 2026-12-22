@@ -4,6 +4,10 @@ import fs from 'fs-extra'
 import { buildSpecReviewPrompt, parseReviewIssues } from '../spec/format.js'
 import type { SpecReviewIssue } from '../spec/format.js'
 import type { SpecPhase } from '../spec/types.js'
+import { IncompleteResponseError, maxTokensFor, anthropicText, openaiText } from './limits.js'
+import type { AnthropicMessage, OpenAiCompletion } from './limits.js'
+
+export * from './limits.js'
 
 export type AiProvider = 'anthropic' | 'openai'
 
@@ -203,8 +207,7 @@ CRITICAL: Reply ONLY with valid JSON (no markdown code fence, no extra text):
 }`
 }
 
-async function callAnthropic(prompt: string, model: string): Promise<GeneratedContext> {
-  const apiKey = process.env.ANTHROPIC_API_KEY
+async function callAnthropic(prompt: string, model: string, apiKey: string): Promise<GeneratedContext> {
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY non définie')
 
   const response = await fetch('https://api.anthropic.com/v1/messages', {
@@ -226,8 +229,7 @@ async function callAnthropic(prompt: string, model: string): Promise<GeneratedCo
     throw new Error(`Anthropic API ${response.status}: ${err.slice(0, 200)}`)
   }
 
-  const data = await response.json() as { content: Array<{ text: string }> }
-  const text = (data.content[0]?.text ?? '').trim()
+  const text = anthropicText(await response.json() as AnthropicMessage, 2048)
 
   try {
     return JSON.parse(text) as GeneratedContext
@@ -239,8 +241,7 @@ async function callAnthropic(prompt: string, model: string): Promise<GeneratedCo
   }
 }
 
-async function callOpenAI(prompt: string, model: string): Promise<GeneratedContext> {
-  const apiKey = process.env.OPENAI_API_KEY
+async function callOpenAI(prompt: string, model: string, apiKey: string): Promise<GeneratedContext> {
   if (!apiKey) throw new Error('OPENAI_API_KEY non définie')
 
   const response = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -262,8 +263,7 @@ async function callOpenAI(prompt: string, model: string): Promise<GeneratedConte
     throw new Error(`OpenAI API ${response.status}: ${err.slice(0, 200)}`)
   }
 
-  const data = await response.json() as { choices: Array<{ message: { content: string } }> }
-  const text = (data.choices[0]?.message?.content ?? '').trim()
+  const text = openaiText(await response.json() as OpenAiCompletion, 2048)
 
   try {
     return JSON.parse(text) as GeneratedContext
@@ -278,9 +278,9 @@ export async function generateContextWithAI(
 ): Promise<GeneratedContext> {
   const prompt = buildPrompt(ctx)
   if (aiConfig.provider === 'anthropic') {
-    return callAnthropic(prompt, aiConfig.model)
+    return callAnthropic(prompt, aiConfig.model, aiConfig.anthropicKey ?? process.env.ANTHROPIC_API_KEY ?? '')
   }
-  return callOpenAI(prompt, aiConfig.model)
+  return callOpenAI(prompt, aiConfig.model, aiConfig.openaiKey ?? process.env.OPENAI_API_KEY ?? '')
 }
 
 // ── Agent selection from project description / CDC ───────────────────────────
@@ -402,7 +402,7 @@ async function callJsonAnthropic(prompt: string, model: string, apiKey: string):
     },
     body: JSON.stringify({
       model,
-      max_tokens: 4096,
+      max_tokens: maxTokensFor(model),
       messages: [{ role: 'user', content: prompt }],
     }),
   })
@@ -410,9 +410,7 @@ async function callJsonAnthropic(prompt: string, model: string, apiKey: string):
     const err = await response.text()
     throw new Error(`Anthropic API ${response.status}: ${err.slice(0, 200)}`)
   }
-  const data = await response.json() as { content: Array<{ text: string }> }
-  const text = (data.content[0]?.text ?? '').trim()
-  return safeParseJson(text)
+  return safeParseJson(anthropicText(await response.json() as AnthropicMessage, maxTokensFor(model)))
 }
 
 async function callJsonOpenAI(prompt: string, model: string, apiKey: string): Promise<unknown> {
@@ -424,7 +422,7 @@ async function callJsonOpenAI(prompt: string, model: string, apiKey: string): Pr
     },
     body: JSON.stringify({
       model,
-      max_tokens: 4096,
+      max_tokens: maxTokensFor(model),
       response_format: { type: 'json_object' },
       messages: [{ role: 'user', content: prompt }],
     }),
@@ -433,8 +431,7 @@ async function callJsonOpenAI(prompt: string, model: string, apiKey: string): Pr
     const err = await response.text()
     throw new Error(`OpenAI API ${response.status}: ${err.slice(0, 200)}`)
   }
-  const data = await response.json() as { choices: Array<{ message: { content: string } }> }
-  return safeParseJson(data.choices[0]?.message?.content ?? '{}')
+  return safeParseJson(openaiText(await response.json() as OpenAiCompletion, maxTokensFor(model)))
 }
 
 // ── Next suggestions — what to do next in the project ────────────────────────
@@ -645,7 +642,9 @@ export async function reviewCodeOutput(
       issues: r.issues ?? [],
       fixInstructions: r.fixInstructions ?? '',
     }
-  } catch {
+  } catch (err) {
+    // Une revue incomplète ne vaut pas approbation
+    if (err instanceof IncompleteResponseError) throw err
     // Review failed → approve by default to not block pipeline
     return { approved: true, issues: [], fixInstructions: '' }
   }

@@ -1,4 +1,4 @@
-import { parseSpecs, extractSection, storyIntro } from './parse.js'
+import { parseSpecs, extractSection, storyIntro, SECTION_ALIASES } from './parse.js'
 import { SPEC_PATHS } from './files.js'
 import type { SpecFiles } from './types.js'
 
@@ -25,7 +25,11 @@ export function buildStoryFiles(files: SpecFiles): Record<string, string> {
       : "Lire en entier avant d'implémenter :\n" + references.map(([p]) => `- ${p}`).join('\n')
 
   const archBlock = ARCH_EXCERPTS
-    .map(name => [name, extractSection(files.architecture, name)] as const)
+    .map(name => {
+      const alias = SECTION_ALIASES[name]
+      const text = extractSection(files.architecture, name) || (alias ? extractSection(files.architecture, alias) : '')
+      return [name, text] as const
+    })
     .filter(([, text]) => text)
     .map(([name, text]) => `### ${name}\n\n${text}`)
     .join('\n\n')

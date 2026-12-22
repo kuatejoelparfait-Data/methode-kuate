@@ -420,14 +420,14 @@ La nouvelle story et son critère ne sont réalisés par aucune tâche.
 kuate spec --phase U
 ```
 
-Choisissez **« Réviser le document actuel »** : l'agent ajoute les tâches manquantes sans toucher au reste. Faites de même pour la phase A si nécessaire (`kuate spec --phase A`), puis :
+Choisissez **« Réviser le document actuel »** : l'agent ajoute les tâches manquantes sans toucher au reste. La phase A reste périmée (les specs et le backlog ont changé) : mettez-la à jour avec `kuate spec --phase A`, puis :
 
 ```bash
 kuate spec analyze
 kuate spec export --target claude
 ```
 
-L'export remplace `CLAUDE.md` et `IMPLEMENT.md` ; **les anciennes versions sont sauvegardées** dans `.kuate/backups/`. Les fichiers de `docs/stories/` sont régénérés pour toutes les tâches : dites à votre outil de code de ne traiter que les tâches **nouvelles ou modifiées** (par exemple « implémente uniquement la tâche T-004 »).
+L'export met à jour `IMPLEMENT.md` et, dans `CLAUDE.md`, seulement le bloc placé entre `<!-- kuate:start -->` et `<!-- kuate:end -->` : ce que vous avez écrit autour est conservé. **Les anciennes versions sont sauvegardées** dans `.kuate/backups/`. Les fichiers de `docs/stories/` sont régénérés pour toutes les tâches : dites à votre outil de code de ne traiter que les tâches **nouvelles ou modifiées** (par exemple « implémente uniquement la tâche T-004 »).
 
 > Vous pouvez aussi, à tout moment, **valider** une phase que vous jugez bonne (elle n'est alors plus considérée périmée), la **sauter**, ou ajouter une **note d'ajustement** transmise à tous les agents : tout se fait dans le menu de `kuate cycle`.
 
@@ -459,9 +459,9 @@ L'export remplace `CLAUDE.md` et `IMPLEMENT.md` ; **les anciennes versions sont 
 | `Erreur IA : … 401 …` | Clé refusée par le fournisseur | `kuate config ai` → modifier la clé, puis la tester |
 | `Passation refusée : N erreur(s)…` | La porte n'est pas passée | Corrigez les erreurs listées, relancez `kuate spec analyze` |
 | `[G9] Ligne N : « … » ressemble à une définition d'identifiant mais n'a pas le format attendu` | Une story, un critère ou une tâche n'est pas écrit au bon format | Corrigez la ligne : `### US-003 — Titre`, `- AC-004 (US-003) : …`, `### T-004 — Titre` |
-| `[G1] … à la ligne N` | Un `TBD`, `TODO`, « à définir » ou `???` reste dans le document | Remplacez-le par la vraie valeur, ou `kuate spec clarify` pour un marqueur `[NEEDS CLARIFICATION]` |
+| `[G1] … à la ligne N` | Un `TBD`, un `TODO` (en début de ligne, seul ou suivi de « : »), « à définir » ou `???` reste dans le document | Remplacez-le par la vraie valeur, ou `kuate spec clarify` pour un marqueur `[NEEDS CLARIFICATION]` |
 | `[G7] Section « ## Décisions » manquante` | Le document d'architecture est incomplet (réponse IA coupée) | `kuate spec --phase A` → « Réviser » |
-| `Aucun fichier attendu détecté dans la réponse` | L'IA n'a pas renvoyé le fichier au format demandé | Relancez `kuate spec` (c'est ponctuel) |
+| `Aucun fichier attendu détecté dans la réponse` | L'IA n'a pas renvoyé le fichier au format demandé | Relancez la commande indiquée par le message (c'est ponctuel) |
 
 Une commande se comporte bizarrement ? `kuate doctor` donne un diagnostic de l'installation et du projet.
 

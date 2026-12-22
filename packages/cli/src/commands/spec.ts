@@ -14,6 +14,9 @@ import {
   SPEC_PHASE_AGENTS,
   EXPORT_FILES,
   SPEC_PATHS,
+  writeManaged,
+  writeOwned,
+  writeStories,
 } from '@methode-kuate/core'
 import type { ExportTarget, SpecAnalysis, SpecPhase } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
@@ -27,6 +30,7 @@ import {
   isInteractive,
   reviewWholePack,
   runSpecPhase,
+  nextSpecPhase,
   writeWithBackup,
 } from '../utils/spec-flow.js'
 
@@ -86,12 +90,10 @@ export async function specAnalyzeCommand(cwd: string, opts: AiSelectOptions & { 
   if (opts.ai) await reviewWholePack(cwd, await resolveAiConfig(opts))
 }
 
-async function writeStories(cwd: string, stories: Record<string, string>): Promise<void> {
-  const dir = path.join(cwd, SPEC_PATHS.storiesDir)
-  await fs.ensureDir(dir)
-  for (const [name, content] of Object.entries(stories)) {
-    await fs.writeFile(path.join(dir, name), content, 'utf-8')
-  }
+async function writeStoriesAndReport(cwd: string, stories: Record<string, string>): Promise<void> {
+  const { removed } = await writeStories(cwd, stories)
+  if (removed.length === 0) return
+  console.log(chalk.yellow(`  Fiche(s) retirée(s), absente(s) du backlog (sauvegardées dans .kuate/backups/) : ${removed.join(', ')}`))
 }
 
 export async function specStoriesCommand(cwd: string): Promise<void> {
@@ -103,7 +105,7 @@ export async function specStoriesCommand(cwd: string): Promise<void> {
     process.exitCode = 1
     return
   }
-  await writeStories(cwd, stories)
+  await writeStoriesAndReport(cwd, stories)
   console.log(chalk.green(`  ${names.length} fichier(s) de tâche écrit(s) dans ${SPEC_PATHS.storiesDir}/`))
 }
 
@@ -118,17 +120,28 @@ export async function specExportCommand(cwd: string, opts: { target: ExportTarge
     console.log(chalk.red(`  Passation refusée : ${errors.length} erreur(s) dans le paquet de specs.`))
     printAnalysis(analysis)
     console.log()
-    console.log(chalk.dim('  Corrigez-les (kuate spec), ou forcez avec --force.'))
+    const { phase, ignored } = await nextSpecPhase(cwd)
+    const commands = [...ignored.map(i => `kuate spec --phase ${i.phase}`), ...(phase ? ['kuate spec'] : [])]
+    console.log(chalk.dim(`  Corrigez-les (${commands.join(', puis ') || 'kuate spec'}), ou forcez avec --force.`))
     process.exitCode = 1
     return
   }
   if (errors.length > 0) console.log(chalk.yellow(`  --force : export malgré ${errors.length} erreur(s).`))
 
   const stories = buildStoryFiles(files)
-  await writeStories(cwd, stories)
+  await writeStoriesAndReport(cwd, stories)
+  const instructionsFile = EXPORT_FILES[opts.target]
+  // Les règles Cursor (.mdc) appartiennent à KUATE et commencent par leur frontmatter : pas de bloc.
+  const writeInstructions = opts.target === 'cursor' ? writeOwned : writeManaged
+  const instructions = await writeInstructions(cwd, instructionsFile, buildToolInstructions(opts.target, files, config.project))
+  if (!instructions.written) {
+    console.error(chalk.red(`  Passation incomplète : ${instructions.reason}`))
+    process.exitCode = 1
+    return
+  }
   const written: Array<[string, string | null]> = [
     [SPEC_PATHS.implement, await writeWithBackup(cwd, SPEC_PATHS.implement, buildImplementGuide(files, config.project))],
-    [EXPORT_FILES[opts.target], await writeWithBackup(cwd, EXPORT_FILES[opts.target], buildToolInstructions(opts.target, files, config.project))],
+    [instructionsFile, instructions.backup],
   ]
 
   console.log()
@@ -181,6 +194,7 @@ export async function specRunCommand(cwd: string, opts: AiSelectOptions & { phas
   const phases: SpecPhase[] = ['K', 'U', 'A']
 
   let phase: SpecPhase | undefined
+  let ignored = 0
   if (opts.phase) {
     const wanted = opts.phase.toUpperCase() as SpecPhase
     if (!phases.includes(wanted)) {
@@ -190,8 +204,17 @@ export async function specRunCommand(cwd: string, opts: AiSelectOptions & { phas
     }
     phase = wanted
   } else {
-    const analysis = analyzeSpecs(await readSpecFiles(cwd))
-    phase = phases.find(ph => issuesForPhase(analysis, ph).some(i => i.severity === 'error'))
+    // Première phase avec des erreurs de porte ou périmée (contenu amont, ou date sans instantané).
+    const next = await nextSpecPhase(cwd)
+    for (const { phase: ph, override } of next.ignored) {
+      console.log(chalk.yellow(`  Phase ${ph} ${override === 'validated' ? 'validée' : 'sautée'} dans kuate cycle : non traitée bien qu'elle soit à revoir (kuate spec --phase ${ph}).`))
+    }
+    ignored = next.ignored.length
+    phase = next.phase
+  }
+  if (!phase && ignored > 0) {
+    console.log(chalk.dim('  Aucune autre phase à traiter.'))
+    return
   }
   if (!phase) {
     console.log(chalk.green('  Paquet de specs complet : porte passée pour K, U et A.'))
@@ -214,10 +237,12 @@ export async function specRunCommand(cwd: string, opts: AiSelectOptions & { phas
   const { gatePassed } = await runSpecPhase(cwd, phase, aiConfig)
   console.log()
   if (gatePassed) {
-    const next = phases[phases.indexOf(phase) + 1]
+    const { phase: next, ignored } = await nextSpecPhase(cwd)
     console.log(next
       ? chalk.dim(`  Étape suivante : kuate spec (phase ${next}, agent ${SPEC_PHASE_AGENTS[next].lead}).`)
-      : chalk.dim(`  Paquet terminé : kuate spec export --target ${Object.keys(EXPORT_FILES).join('|')}`))
+      : ignored.length > 0
+        ? chalk.dim('  Aucune autre phase à traiter.')
+        : chalk.dim(`  Paquet terminé : kuate spec export --target ${Object.keys(EXPORT_FILES).join('|')}`))
   }
   console.log()
 }

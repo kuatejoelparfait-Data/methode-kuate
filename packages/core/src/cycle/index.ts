@@ -3,6 +3,10 @@ import fs from 'fs-extra'
 import type { Phase } from '../types.js'
 import { readSpecFiles } from '../spec/files.js'
 import { analyzeSpecs, issuesForPhase } from '../spec/analyze.js'
+import { SPEC_PATHS } from '../spec/files.js'
+import { changedUpstream } from './snapshots.js'
+
+export * from './snapshots.js'
 
 // ── Constantes du cycle KUATE ────────────────────────────────────────────────
 
@@ -126,7 +130,7 @@ export interface PhaseStatus {
   artifact?: string
   /** Dernière modification de l'artefact (ISO). */
   modifiedAt?: string
-  /** Si périmée : phase amont modifiée plus récemment. */
+  /** Si périmée : phase dont le document a changé (K pour la constitution et les specs, U pour le backlog). */
   staleBecause?: Phase
   /** Porte de complétude du paquet de specs (K, U, A) quand le document de la phase existe. */
   gate?: { errors: number; warnings: number }
@@ -188,6 +192,10 @@ export async function computeCycleStatus(cwd: string, stateArg?: CycleState): Pr
   const hasSpecDoc = probes.some((pr, i) => pr.artifact !== undefined && CYCLE_PHASES[i] !== 'T' && CYCLE_PHASES[i] !== 'E')
   const analysis = hasSpecDoc ? analyzeSpecs(await readSpecFiles(cwd)) : null
 
+  // K, U, A avec instantané : le contenu des documents amont décide. null : la date reste la règle.
+  const changes = await Promise.all(CYCLE_PHASES.map(ph =>
+    ph === 'K' || ph === 'U' || ph === 'A' ? changedUpstream(cwd, ph) : null))
+
   const phases: PhaseStatus[] = []
   const issues: string[] = []
 
@@ -213,14 +221,19 @@ export async function computeCycleStatus(cwd: string, stateArg?: CycleState): Pr
     if (override === 'validated') { phases.push({ ...base, status: 'validated' }); return }
     if (mtime === undefined) { phases.push(base); return }
 
-    // Périmée : une phase amont a été modifiée après cet artefact.
     let staleBecause: Phase | undefined
-    let latest = mtime + STALE_TOLERANCE_MS
-    for (let j = 0; j < i; j++) {
-      const upstream = probes[j].mtime
-      if (upstream !== undefined && upstream > latest) {
-        latest = upstream
-        staleBecause = CYCLE_PHASES[j]
+    const changed = changes[i]
+    if (changed) {
+      if (changed.length > 0) staleBecause = changed[0].file === SPEC_PATHS.backlog ? 'U' : 'K'
+    } else {
+      // Sans instantané : périmée si une phase amont a été modifiée après cet artefact.
+      let latest = mtime + STALE_TOLERANCE_MS
+      for (let j = 0; j < i; j++) {
+        const upstream = probes[j].mtime
+        if (upstream !== undefined && upstream > latest) {
+          latest = upstream
+          staleBecause = CYCLE_PHASES[j]
+        }
       }
     }
     phases.push(staleBecause ? { ...base, status: 'stale', staleBecause } : { ...base, status: 'done' })
@@ -234,9 +247,16 @@ export async function computeCycleStatus(cwd: string, stateArg?: CycleState): Pr
       issues.push(`Phase ${ps.phase} (${ps.artifact}) présente alors que la phase ${missing.phase} (${missing.name}) n'a pas été faite.`)
     }
   })
+  phases.forEach((ps, i) => {
+    if (ps.status === 'validated' && changes[i]?.length) {
+      issues.push(`Phase ${ps.phase} validée, mais ses documents amont ont changé.`)
+    }
+  })
   for (const ps of phases) {
     if (ps.status === 'stale' && ps.staleBecause) {
-      issues.push(`Phase ${ps.phase} périmée : la phase ${ps.staleBecause} a été modifiée après.`)
+      issues.push(ps.staleBecause === ps.phase
+        ? `Phase ${ps.phase} périmée : ses documents amont ont été modifiés.`
+        : `Phase ${ps.phase} périmée : la phase ${ps.staleBecause} a été modifiée après.`)
     }
   }
 
@@ -247,17 +267,36 @@ export async function computeCycleStatus(cwd: string, stateArg?: CycleState): Pr
 // ── Sauvegardes ──────────────────────────────────────────────────────────────
 
 function timestamp(): string {
-  return new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)
+  return new Date().toISOString().replace(/[:T.]/g, '-').slice(0, 23)
+}
+
+/** Les sauvegardes peuvent contenir des secrets (.env) : git doit les ignorer. */
+async function ignoreBackups(dir: string): Promise<void> {
+  const file = path.join(dir, '.gitignore')
+  const current = fs.existsSync(file) ? await fs.readFile(file, 'utf-8') : ''
+  if (current.split(/\r?\n/).some(line => line.trim() === '*')) return
+  const separator = current === '' || current.endsWith('\n') ? '' : '\n'
+  await fs.writeFile(file, `${current}${separator}*\n`, 'utf-8')
 }
 
 /** Copie un fichier du projet dans .kuate/backups/ avant écrasement. Retourne le chemin ou null. */
 export async function backupFile(cwd: string, relPath: string): Promise<string | null> {
   const abs = path.join(cwd, relPath)
   if (!fs.existsSync(abs) || !(await fs.stat(abs)).isFile()) return null
-  const dest = path.join(cwd, '.kuate', 'backups', `${timestamp()}-${relPath.replace(/[\\/]/g, '__')}`)
-  await fs.ensureDir(path.dirname(dest))
-  await fs.copyFile(abs, dest)
-  return path.relative(cwd, dest)
+  const dir = path.join(cwd, '.kuate', 'backups')
+  await fs.ensureDir(dir)
+  await ignoreBackups(dir)
+  const stamp = timestamp()
+  const name = relPath.replace(/[\\/]/g, '__')
+  for (let n = 1; ; n++) {
+    const dest = path.join(dir, `${stamp}${n > 1 ? `-${n}` : ''}-${name}`)
+    try {
+      await fs.copyFile(abs, dest, fs.constants.COPYFILE_EXCL)
+      return path.relative(cwd, dest)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    }
+  }
 }
 
 /** Sauvegarde le document d'une phase (rien pour T : le code est géré par git). */

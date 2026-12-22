@@ -17,6 +17,7 @@ import fs from 'fs-extra'
 import chalk from 'chalk'
 import * as p from '@clack/prompts'
 import {
+  readSpecFiles,
   isKuateProject,
   readConfig,
   readGlobalAiConfig,
@@ -24,16 +25,18 @@ import {
   computeCycleStatus,
   recordHistory,
   runAgent,
-  detectFilesInOutput,
   planProjectTasks,
   PROVIDER_LABELS,
+  writeManaged,
+  writeOwned,
 } from '@methode-kuate/core'
-import type { Phase } from '@methode-kuate/core'
+import type { Phase, WriteResult } from '@methode-kuate/core'
 import { AGENTS_DEV } from '@methode-kuate/agents-dev'
 import { AGENTS_BUSINESS } from '@methode-kuate/agents-business'
 import { AGENTS_CONTENT } from '@methode-kuate/agents-content'
 import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import { initI18n } from '../i18n/index.js'
+import { saveProposed, detectReported, recordSnapshots } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -242,12 +245,6 @@ async function findAgent(
   return null
 }
 
-async function saveDoc(cwd: string, relPath: string, content: string): Promise<void> {
-  const full = path.join(cwd, relPath)
-  await fs.ensureDir(path.dirname(full))
-  await fs.writeFile(full, content, 'utf-8')
-}
-
 async function loadDoc(cwd: string, relPath: string): Promise<string> {
   const full = path.join(cwd, relPath)
   if (!fs.existsSync(full)) return ''
@@ -327,7 +324,7 @@ async function buildContextContent(
     parts.push(agentFiles.map(f => `- \`${f.replace('.md', '')}\``).join('\n'))
     parts.push(``)
     parts.push(`Commandes agents :`)
-    parts.push(`- \`kuate exec <agentId> "<tache>"\` — executer un agent`)
+    parts.push(`- \`kuate run --agent <id> --task "<tâche>"\` — executer un agent`)
     parts.push(`- \`kuate dev\` — terminal interactif agents apres generation du code`)
     parts.push(``)
   }
@@ -369,7 +366,7 @@ Ensuite :
 3. Commence a implementer en respectant docs/architecture.md
 4. Pour chaque fichier : commence le bloc par \`// chemin/du/fichier\`
 
-Commandes utiles disponibles : \`kuate dev\`, \`kuate exec <agent> "<tache>"\``
+Commandes utiles disponibles : \`kuate dev\`, \`kuate run --agent <id> --task "<tâche>"\``
     : `Full analysis of project "${project}" (${method} methodology).
 
 Read all docs in docs/ (specs.md, backlog.md, architecture.md, evaluation.md).
@@ -418,12 +415,22 @@ async function exportToExternalTool(
   const contextContent = await buildContextContent(cwd, config, generatedDocs)
   const analysisPrompt = buildAnalysisPrompt(config.project, config.method, config.lang)
 
+  // Refus (fichier non UTF-8) : le dire et ne rien annoncer ni lancer.
+  const saved = ({ written, backup, reason }: WriteResult): boolean => {
+    if (!written) {
+      p.log.error(chalk.red(reason))
+      process.exitCode = 1
+    } else if (backup) {
+      console.log(chalk.dim(`  Ancienne version : ${backup}`))
+    }
+    return written
+  }
+
   if (toolChoice === 'claude-code') {
     // CLAUDE.md = fichier lu automatiquement par Claude Code à l'ouverture
-    await fs.writeFile(path.join(cwd, 'CLAUDE.md'), contextContent, 'utf-8')
+    if (!saved(await writeManaged(cwd, 'CLAUDE.md', contextContent))) return
     // Aussi dans .claude/ pour les sous-agents
-    await fs.ensureDir(path.join(cwd, '.claude'))
-    await fs.writeFile(path.join(cwd, '.claude', 'AGENTS.md'), contextContent, 'utf-8')
+    saved(await writeOwned(cwd, '.claude/AGENTS.md', contextContent))
 
     p.log.success(chalk.green('CLAUDE.md + .claude/AGENTS.md generes'))
     console.log()
@@ -450,9 +457,8 @@ async function exportToExternalTool(
     }
 
   } else if (toolChoice === 'cursor') {
-    await fs.ensureDir(path.join(cwd, '.cursor', 'rules'))
     const cursorContent = `---\ndescription: Contexte KUATE — ${config.project}\nalwaysApply: true\n---\n\n` + contextContent
-    await fs.writeFile(path.join(cwd, '.cursor', 'rules', 'kuate.md'), cursorContent, 'utf-8')
+    saved(await writeOwned(cwd, '.cursor/rules/kuate.md', cursorContent))
 
     p.log.success(chalk.green('.cursor/rules/kuate.md genere — chargé automatiquement par Cursor'))
     console.log()
@@ -475,7 +481,7 @@ async function exportToExternalTool(
 
   } else if (toolChoice === 'codex') {
     // AGENTS.md = convention OpenAI Codex pour le contexte
-    await fs.writeFile(path.join(cwd, 'AGENTS.md'), contextContent, 'utf-8')
+    if (!saved(await writeManaged(cwd, 'AGENTS.md', contextContent))) return
 
     p.log.success(chalk.green('AGENTS.md genere — lu automatiquement par Codex CLI'))
     console.log()
@@ -496,7 +502,7 @@ async function exportToExternalTool(
     }
 
   } else {
-    await fs.writeFile(path.join(cwd, 'KUATE-context.md'), contextContent, 'utf-8')
+    saved(await writeOwned(cwd, 'KUATE-context.md', contextContent))
     p.log.success(chalk.green('KUATE-context.md genere'))
     console.log()
     console.log(chalk.dim('  Copiez ce fichier dans votre outil IA.'))
@@ -553,6 +559,7 @@ async function runPhase(
   console.log()
 
   let output = ''
+  const seen = await readSpecFiles(cwd)
   try {
     const result = await runAgent({
       agentId,
@@ -573,29 +580,23 @@ async function runPhase(
   console.log('\n')
 
   // Sauvegarder le livrable — chercher dans les blocs de code d'abord
-  const detectedFiles = detectFilesInOutput(output)
+  const detectedFiles = detectReported(output)
   const targetFile = detectedFiles.find(f =>
     f.filename.includes(path.basename(phase.output, '.md')) || f.filename === phase.output
   )
 
-  if (targetFile) {
-    await saveDoc(cwd, targetFile.filename, targetFile.content)
-    p.log.success(chalk.green(`${targetFile.filename} sauvegarde`))
-    donePhaseDocs.push(targetFile.filename)
-  } else {
-    // Sauvegarde directe du contenu brut
-    await saveDoc(cwd, phase.output, output)
-    p.log.success(chalk.green(`${phase.output} sauvegarde`))
-    donePhaseDocs.push(phase.output)
+  let delivered = targetFile ? await saveProposed(cwd, [targetFile]) : []
+  if (delivered.length === 0) {
+    // Pas de bloc exploitable : sauvegarde directe du contenu brut
+    delivered = await saveProposed(cwd, [{ filename: phase.output, content: output }])
   }
+  if (delivered.length === 0) return false
+  donePhaseDocs.push(...delivered)
 
   // Sauvegarder aussi les autres fichiers détectés
-  for (const f of detectedFiles) {
-    if (f.filename !== phase.output && !f.filename.includes(path.basename(phase.output, '.md'))) {
-      await saveDoc(cwd, f.filename, f.content)
-      console.log(chalk.dim(`  + ${f.filename}`))
-    }
-  }
+  const others = await saveProposed(cwd, detectedFiles.filter(f => f !== targetFile))
+  const regenerated = (['K', 'U', 'A'] as const).filter(s => s === phase.id && delivered.includes(phase.output))
+  await recordSnapshots(cwd, [...delivered, ...others], output, seen, regenerated)
 
   await logMemory(cwd, phase.id, `Phase ${phase.id} (${phase.name}) : ${phase.output} genere par ${agentId}.`)
 
@@ -643,7 +644,7 @@ async function runPhaseT(
       {
         value: 'autonomous',
         label: chalk.bold.hex(color)('Autonome — les agents generent tout le code jusqu\'a la fin'),
-        hint: 'L\'IA planifie les taches, code, valide et itere',
+        hint: 'L\'IA planifie puis code',
       },
       {
         value: 'export',
@@ -712,7 +713,7 @@ async function runPhaseT(
   })
   if (p.isCancel(confirmPlan) || !confirmPlan) return
 
-  const FILE_FORMAT = `\n\nIMPORTANT — Format obligatoire pour chaque fichier :\n\`\`\`typescript\n// chemin/exact/fichier.ts\n...code complet...\n\`\`\`\nUn bloc par fichier. Le chemin TOUJOURS en premiere ligne du bloc.`
+  const FILE_FORMAT = `\n\nIMPORTANT — Format obligatoire pour chaque fichier :\n\`\`\`typescript\n// chemin/exact/fichier.ts\n...code complet...\n\`\`\`\nUn bloc par fichier. Le chemin TOUJOURS en premiere ligne du bloc.\nEntoure les documents Markdown de CINQ backticks.`
 
   const allGeneratedFiles: string[] = []
 
@@ -729,6 +730,7 @@ async function runPhaseT(
     console.log()
 
     let output = ''
+    const seen = await readSpecFiles(cwd)
     try {
       const result = await runAgent({
         agentId: task.agentId,
@@ -748,14 +750,12 @@ async function runPhaseT(
 
     console.log('\n')
 
-    const files = detectFilesInOutput(output)
-    for (const f of files) {
-      await saveDoc(cwd, f.filename, f.content)
-      console.log(chalk.green(`  ${f.filename}`))
-      allGeneratedFiles.push(f.filename)
-    }
+    const files = detectReported(output)
+    const saved = await saveProposed(cwd, files)
+    await recordSnapshots(cwd, saved, output, seen)
+    allGeneratedFiles.push(...saved)
 
-    await logMemory(cwd, 'T', `${task.title} (${task.agentId}) — ${files.length} fichier(s) genere(s)`)
+    await logMemory(cwd, 'T', `${task.title} (${task.agentId}) — ${saved.length} fichier(s) genere(s)`)
   }
 
   // Résumé Phase T

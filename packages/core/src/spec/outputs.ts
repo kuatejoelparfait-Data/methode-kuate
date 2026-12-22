@@ -10,15 +10,28 @@ export function isPhaseOutput(phase: SpecPhase, filename: string): boolean {
   )
 }
 
-const DATA_LINE = /^.*donn[ée]es persistantes\s*:.*$/im
-const API_LINE = /^.*api expos[ée]e\s*:.*$/im
+// Seules les vraies lignes de drapeau : libellé exact et valeur oui/non/yes/no (la prose est conservée).
+const flagLine = (names: string): RegExp =>
+  new RegExp(
+    `^[ \\t]*(?:[-*+][ \\t]+)?(?:\\*\\*|__)?(?:${names})(?:\\*\\*|__)?[ \\t]*:(?:\\*\\*|__)?[ \\t]*(?:\\*\\*|__)?` +
+      `(?:oui|non|yes|no)(?:\\*\\*|__)?[ \\t]*(?:$|[.;,(—–-].*$)`,
+    'i',
+  )
+const DATA_LINE = flagLine('donn[ée]es persistantes|persistent data')
+const API_LINE = flagLine('api expos[ée]e|exposed api')
+
+/** Remplace la première ligne du drapeau par `line` et retire les autres ; l'ajoute s'il n'y en a aucune. */
+function setFlagLine(text: string, pattern: RegExp, line: string, gap: string): string {
+  const lines = text.split('\n')
+  const first = lines.findIndex(l => pattern.test(l))
+  if (first === -1) return `${text.replace(/\s*$/, '')}${gap}${line}\n`
+  return lines.flatMap((l, i) => (i === first ? [line] : pattern.test(l) ? [] : [l])).join('\n')
+}
 
 /** Fixe les lignes `- Données persistantes : oui|non` et `- API exposée : oui|non` aux réponses de l'utilisateur. */
 export function ensureConstitutionFlags(text: string, flags: { hasData: boolean; hasApi: boolean }): string {
   const dataLine = `- Données persistantes : ${flags.hasData ? 'oui' : 'non'}`
   const apiLine = `- API exposée : ${flags.hasApi ? 'oui' : 'non'}`
-  let out = text.replace(/\r\n?/g, '\n')
-  out = DATA_LINE.test(out) ? out.replace(DATA_LINE, dataLine) : `${out.replace(/\s*$/, '')}\n\n${dataLine}\n`
-  out = API_LINE.test(out) ? out.replace(API_LINE, apiLine) : `${out.replace(/\s*$/, '')}\n${apiLine}\n`
-  return out
+  const out = setFlagLine(text.replace(/\r\n?/g, '\n'), DATA_LINE, dataLine, '\n\n')
+  return setFlagLine(out, API_LINE, apiLine, '\n')
 }

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import chalk from 'chalk'
 import fs from 'fs-extra'
 import ora from 'ora'
-import { readConfig, isKuateProject } from '@methode-kuate/core'
+import { readConfig, isKuateProject, writeManaged, writeOwned } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -93,19 +93,19 @@ export async function buildCommand(cwd: string, target: string): Promise<void> {
 
   const spin = ora(`Export pour ${target}...`).start()
 
-  const TARGET_CONFIGS: Record<BuildTarget, { filename: string; subdir?: string }> = {
-    claude: { filename: 'CLAUDE.md' },
+  // `managed` : fichier partagé avec l'utilisateur, seul le bloc KUATE y est remplacé.
+  const TARGET_CONFIGS: Record<BuildTarget, { filename: string; subdir?: string; managed?: boolean }> = {
+    claude: { filename: 'CLAUDE.md', managed: true },
     chatgpt: { filename: 'chatgpt-instructions.json' },
     gemini: { filename: 'gemini-gem.md' },
-    cursor: { filename: '.cursorrules' },
-    copilot: { filename: 'copilot-instructions.md', subdir: '.github' },
+    cursor: { filename: '.cursorrules', managed: true },
+    copilot: { filename: 'copilot-instructions.md', subdir: '.github', managed: true },
     pack: { filename: `kuate-pack-${config.project}.md` },
   }
 
   const tc = TARGET_CONFIGS[target as BuildTarget]
-  const outputDir = tc.subdir ? path.join(cwd, tc.subdir) : cwd
-  await fs.ensureDir(outputDir)
-  const outputPath = path.join(outputDir, tc.filename)
+  const rel = tc.subdir ? `${tc.subdir}/${tc.filename}` : tc.filename
+  const outputPath = path.join(cwd, rel)
 
   let content: string
   switch (target as BuildTarget) {
@@ -117,11 +117,17 @@ export async function buildCommand(cwd: string, target: string): Promise<void> {
     case 'pack': content = await buildClaude(cwd, config); break
   }
 
-  await fs.writeFile(outputPath, content, 'utf-8')
+  const { written, backup, reason } = await (tc.managed ? writeManaged : writeOwned)(cwd, rel, content)
+  if (!written) {
+    spin.fail(chalk.red(reason))
+    process.exitCode = 1
+    return
+  }
 
   spin.succeed(chalk.green(`Export ${target} → ${chalk.bold(path.relative(cwd, outputPath))}`))
   console.log()
   console.log(chalk.dim(`  Fichier : ${outputPath}`))
+  if (backup) console.log(chalk.dim(`  Ancienne version : ${backup}`))
   console.log(chalk.dim(`  Agents  : ${config.agents.length}`))
   console.log(chalk.dim(`  Méthode : ${config.method}`))
   console.log()

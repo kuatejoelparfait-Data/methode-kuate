@@ -1,4 +1,5 @@
 import type { SpecPhase } from './types.js'
+import type { UpstreamChange } from '../cycle/snapshots.js'
 
 export interface SpecReviewIssue {
   severity: 'blocking' | 'major' | 'minor'
@@ -88,17 +89,36 @@ export function buildRevisionTask(
   currentDoc: string,
   issues: SpecReviewIssue[],
   clarifications?: string,
+  upstream?: string,
+  changes: UpstreamChange[] = [],
+  noPreviousVersion = false,
 ): string {
   const list = issues.map((i, n) => `${n + 1}. [${i.severity}] ${i.problem}\n   Suggestion : ${i.suggestion}`).join('\n')
   const decided = clarifications && clarifications.trim()
     ? `\n## Décisions déjà prises (clarifications) — à respecter et à conserver\n\n${clarifications.trim()}\n`
     : ''
+  const context = upstream && upstream.trim() ? `\n## Documents amont actuels\n\n${upstream}\n` : ''
+  const previous = changes.map(c => `### ${c.file}\n\n${c.before.trim() || '(document absent)'}`).join('\n\n')
+  // Ne rien produire n'est permis que s'il n'y a aucun problème à corriger.
+  const unchanged = issues.length === 0 ? " S'il reste valable tel quel, ne produis aucun bloc." : ''
+  let changed = ''
+  if (previous) {
+    changed = `\n## Ce qui a changé (avant)
+
+Voici la version précédente des documents amont modifiés depuis la dernière validation de cette phase. Compare-la à la version actuelle et répercute ces changements dans ton document.${unchanged}
+
+${previous}\n`
+  } else if (noPreviousVersion) {
+    changed = `\n## Ce qui a changé (avant)
+
+Aucune version précédente n'est disponible : d'après les dates, les documents amont ont été modifiés après ton document. Compare les documents amont actuels à ton document et répercute les écarts.${unchanged}\n`
+  }
   return `Révise le document ci-dessous en intégrant les problèmes relevés.
 Conserve le format, les identifiants existants et tout ce qui est correct : ne réécris pas ce qui n'est pas concerné.
 ${QUALITY_RULES}
 
 ${phaseFormatContract(phase)}
-${decided}
+${decided}${context}${changed}
 ## Problèmes à traiter
 
 ${list || '(aucun)'}

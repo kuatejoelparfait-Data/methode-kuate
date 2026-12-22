@@ -13,6 +13,7 @@ import {
   fallbackSuggestions,
   formatCycleSummary,
 } from './index.js'
+import { saveSnapshot } from './snapshots.js'
 
 describe('cycle KUATE', () => {
   let cwd: string
@@ -53,6 +54,41 @@ describe('cycle KUATE', () => {
     expect(u.status).toBe('stale')
     expect(u.staleBecause).toBe('K')
     expect((await computeCycleStatus(cwd)).next).toBe('U')
+  })
+
+  it('avec instantané : le contenu décide, pas la date', async () => {
+    await write('docs/specs.md', 300)
+    await write('docs/backlog.md', 200)
+    await saveSnapshot(cwd, 'U')
+    await write('docs/specs.md', -60)
+    expect((await statusOf('U')).status).toBe('done')
+
+    await fs.outputFile(path.join(cwd, 'docs/specs.md'), '# autre texte\n')
+    const u = await statusOf('U')
+    expect(u.status).toBe('stale')
+    expect(u.staleBecause).toBe('K')
+  })
+
+  it('constitution modifiée : K périmée, avec un message clair', async () => {
+    await write('docs/constitution.md', 300)
+    await write('docs/specs.md', 200)
+    await saveSnapshot(cwd, 'K')
+    await fs.outputFile(path.join(cwd, 'docs/constitution.md'), '# autre règle\n')
+    expect((await statusOf('K')).status).toBe('stale')
+    const { issues } = await computeCycleStatus(cwd)
+    expect(issues).toContain('Phase K périmée : ses documents amont ont été modifiés.')
+  })
+
+  it('validée dont les documents amont ont changé : signalée, pas périmée', async () => {
+    await write('docs/specs.md', 300)
+    await write('docs/backlog.md', 200)
+    await saveSnapshot(cwd, 'U')
+    await setPhaseOverride(cwd, 'U', 'validated')
+    expect((await computeCycleStatus(cwd)).issues).toEqual([])
+
+    await fs.outputFile(path.join(cwd, 'docs/specs.md'), '# autre texte\n')
+    expect((await statusOf('U')).status).toBe('validated')
+    expect((await computeCycleStatus(cwd)).issues).toContain('Phase U validée, mais ses documents amont ont changé.')
   })
 
   it('validée : jamais périmée', async () => {
@@ -106,6 +142,18 @@ describe('cycle KUATE', () => {
     const state = await readCycle(cwd)
     expect(state.notes).toEqual([])
     expect(state.overrides).toEqual({})
+  })
+
+  it('backup : le dossier des sauvegardes est ignoré par git', async () => {
+    const ignore = path.join(cwd, '.kuate', 'backups', '.gitignore')
+    await fs.outputFile(path.join(cwd, '.env'), 'SECRET=1')
+    await backupFile(cwd, '.env')
+    expect(await fs.readFile(ignore, 'utf-8')).toBe('*\n')
+    await fs.writeFile(ignore, '!garde')
+    await backupFile(cwd, '.env')
+    expect(await fs.readFile(ignore, 'utf-8')).toBe('!garde\n*\n')
+    await backupFile(cwd, '.env')
+    expect(await fs.readFile(ignore, 'utf-8')).toBe('!garde\n*\n')
   })
 
   it('backup : copie le document, rien pour T ni fichier absent', async () => {

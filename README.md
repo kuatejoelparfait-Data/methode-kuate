@@ -26,7 +26,7 @@ Ce que fait le code, concrètement :
 1. **Il prépare le projet** (`kuate init`) : méthodologie, langue, description, agents choisis parmi 23, mémoire de projet, fichier `KUATE.md` à partager avec une IA.
 2. **Il écrit les specs avec des agents** (`kuate spec`) : pour chaque phase K, U, A, un agent principal rédige, des agents relecteurs challengent, l'agent révise, l'outil vous pose les questions ouvertes, puis une **porte de complétude** vérifie le résultat.
 3. **Il prouve que les specs sont complètes** (`kuate spec analyze`) : chaque story a ses critères, chaque critère est couvert par une tâche, plus aucune ambiguïté ni « TBD ». Un rapport de traçabilité est écrit dans `docs/analysis.md`.
-4. **Il passe la main à un LLM de code** (`kuate spec export`) : fichiers de tâche autoportants, ordre d'exécution, instructions pour Claude Code, Copilot, Cursor ou un `AGENTS.md` générique. Ou bien KUATE code lui-même (`kuate projet`, `kuate dev`).
+4. **Il passe la main à un LLM de code** (`kuate spec export`) : fichiers de tâche autoportants, ordre d'exécution, instructions pour Claude Code, Copilot, Cursor ou un `AGENTS.md` générique. Ou bien KUATE code lui-même (`kuate projet`, `kuate phase T`, puis `kuate dev`).
 5. **Il suit le cycle** (`kuate cycle`, `kuate next`) : quelles phases sont produites, périmées, sautées ; ce qui est incohérent ; la prochaine action utile.
 6. **Il garde la mémoire** (`kuate memory`) : contexte cumulatif, réinjectable dans n'importe quelle session IA.
 
@@ -36,7 +36,7 @@ Points forts :
 - **Moteur de méthodologie** : les workflows s'adaptent à Agile, Lean, PMBOK, OKR, SAFe, Design Thinking.
 - **Specs vérifiables** : formats à identifiants stables (`US-001`, `AC-001`, `T-001`), porte déterministe sans IA.
 - **Multi-provider** : Claude (Anthropic) ou GPT (OpenAI), clés modifiables à tout moment, choix du provider avant chaque exécution.
-- **Sûr par défaut** : tout fichier remplacé est sauvegardé dans `.kuate/backups/`.
+- **Garde-fous** : les fichiers remplacés par l'IA ou par un export sont d'abord sauvegardés, et certains dossiers sont interdits à l'IA (voir [Ce que KUATE écrit dans votre projet](#ce-que-kuate-écrit-dans-votre-projet)).
 - **Multilinguisme natif** : FR/EN, extensible par la communauté.
 
 ---
@@ -192,7 +192,7 @@ Voir [Choisir et gérer le provider IA](#choisir-et-gérer-le-provider-ia).
 Outil de **spécification en phases** (inspiré de BMAD et de GitHub Spec Kit). Objectif : sortir des phases K, U, A avec un paquet de specs **complet et vérifiable**, qu'un LLM de code ou la phase T peut implémenter sans poser de question.
 
 ```bash
-kuate spec                     # boucle pour la prochaine phase K/U/A incomplète (--phase K|U|A pour forcer)
+kuate spec                     # boucle pour la prochaine phase K/U/A à traiter (--phase K|U|A pour choisir)
 kuate spec constitution        # principes, stack, conventions (docs/constitution.md)
 kuate spec clarify             # répond aux [NEEDS CLARIFICATION] ouverts
 kuate spec analyze [--ai]      # porte de complétude -> docs/analysis.md (code de sortie 1 s'il reste des erreurs)
@@ -200,7 +200,9 @@ kuate spec stories             # un fichier de tâche autoportant par tâche (do
 kuate spec export --target claude|copilot|cursor|agents   # passation
 ```
 
-**Boucle d'une phase** : rédiger (agent principal) → relire (agents relecteurs) → réviser → clarifier (questions à l'humain) → porte. Si les documents de la phase existent déjà, l'outil propose de les **réviser** (en gardant vos réponses et corrections) plutôt que de tout régénérer.
+**Boucle d'une phase** : rédiger (agent principal) → relire (agents relecteurs) → réviser → clarifier (questions à l'humain) → porte. Si les documents de la phase existent déjà, l'outil propose de les **réviser** (en gardant vos réponses et corrections) plutôt que de tout régénérer. Les documents amont sont transmis en entier aux agents (avertissement au-delà de 100 000 caractères). Une réponse de l'IA coupée est signalée et, après une rédaction, une relecture ou une révision incomplète, la phase n'est pas enregistrée comme à jour. Une réponse refusée par le provider est rejetée comme une réponse interrompue.
+
+`kuate spec` sans option traite la première phase, dans l'ordre K, U, A, dont la porte échoue ou qui est périmée. Il n'en choisit jamais une validée ou sautée dans `kuate cycle`. Quand ce n'est pas la phase à reprendre, les messages indiquent `kuate spec --phase X`.
 
 | Phase | Agent principal | Relecteurs | Documents |
 |---|---|---|---|
@@ -228,7 +230,7 @@ Done when: critère vérifiable
 | Règle | Contrôle |
 |---|---|
 | G0 | `specs.md`, `backlog.md`, `architecture.md` présents et non vides |
-| G1 | plus aucun `[NEEDS CLARIFICATION]`, `TBD`, `TODO`, « à définir » (valeur isolée), `???` hors blocs de code ; la ligne fautive est indiquée |
+| G1 | plus aucun `[NEEDS CLARIFICATION]`, `TBD`, `TODO` (en début de ligne seulement, puce ou titre mis à part, seul ou suivi de « : »), « à définir » (valeur isolée) ni `???` hors blocs de code ; la ligne fautive est indiquée |
 | G2 | au moins une story, chacune avec au moins un critère `AC-` |
 | G3 / G4 | chaque story et chaque critère couverts par au moins une tâche |
 | G5 | au moins une tâche ; chacune avec `Covers`, `Files`, `Done when` et des références existantes |
@@ -237,7 +239,7 @@ Done when: critère vérifiable
 | G8 | aucun identifiant en double |
 | G9 | aucune ligne ne ressemble à une définition d'identifiant sans respecter le format (elle serait sinon ignorée en silence) |
 
-`kuate spec export` refuse de s'exécuter tant que la porte n'est pas passée (sauf `--force`), écrit `docs/IMPLEMENT.md` (ordre d'exécution par groupes, tâches `[P]` parallélisables), les fichiers `docs/stories/T-xxx.md` et le fichier d'instructions de l'outil : `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursor/rules/kuate.mdc` ou `AGENTS.md`.
+`kuate spec export` refuse de s'exécuter tant que la porte n'est pas passée (sauf `--force`), écrit `docs/IMPLEMENT.md` (ordre d'exécution par groupes, tâches `[P]` parallélisables), les fichiers `docs/stories/T-xxx.md` et le fichier d'instructions de l'outil : `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursor/rules/kuate.mdc` ou `AGENTS.md`. Les fiches `T-xxx.md` dont la tâche a disparu du backlog sont retirées, après sauvegarde.
 
 ---
 
@@ -278,7 +280,9 @@ kuate cycle --analyse    # + analyse de cohérence par IA (specs ↔ backlog ↔
 kuate cycle --json       # statut machine-lisible
 ```
 
-Statuts : `produite`, `périmée` (une phase amont a été modifiée après), `validée`, `sautée`, `à faire`. Pour K, U, A, l'état de la **porte de complétude** s'affiche à côté (« complète » ou « N erreur(s) »).
+Statuts : `produite`, `périmée`, `validée`, `sautée`, `à faire`. Pour K, U, A, l'état de la **porte de complétude** s'affiche à côté (« complète » ou « N erreur(s) »).
+
+**Quand une phase est-elle périmée ?** Pour K, U et A, par le contenu : quand `kuate spec` enregistre une phase comme à jour (porte passée), il copie les documents amont qu'elle a lus dans `.kuate/snapshots/<phase>/` (K : la constitution ; U : constitution et specs ; A : constitution, specs et backlog). La phase est périmée dès que l'un d'eux diffère de sa copie ; les fins de ligne et les espaces en fin de ligne ne comptent pas, et une date de fichier seule ne change rien. Les autres commandes (`kuate projet`, `kuate phase`, `kuate next`, `kuate run`…) enregistrent le même instantané quand elles écrivent `docs/specs.md`, `docs/backlog.md` ou `docs/architecture.md` depuis une réponse complète de l'IA : il contient les documents amont présents avant l'appel, sans garantie que l'agent les ait lus. Une phase déjà périmée par son instantané ne redevient à jour que si `kuate projet`, `kuate phase` ou `kuate next` régénère son propre document ; une écriture au passage (`kuate run`, `kuate dev`, phase T…) la laisse périmée. Sans instantané (projet plus ancien, documents écrits à la main), ainsi que pour T et E, la règle reste celle des dates : un artefact d'une phase précédente a été modifié après.
 
 Ajustements : relancer une phase (ancien document sauvegardé dans `.kuate/backups/`), valider, sauter, rouvrir, ajouter une note d'ajustement transmise aux agents. L'état est conservé dans `.kuate/cycle.json`.
 
@@ -288,7 +292,7 @@ Ajustements : relancer une phase (ancien document sauvegardé dans `.kuate/backu
 
 #### `kuate projet`
 
-Pipeline complet K → U → A → T → E avec suivi de phase : `docs/specs.md`, `docs/backlog.md`, `docs/architecture.md`, code dans le projet (l'IA planifie les tâches, les agents les exécutent, une revue valide chaque tâche), puis `docs/evaluation.md`. Il démarre à la première phase à faire ou périmée, ignore les phases sautées ou validées via `kuate cycle`, et propose d'exporter vers un outil externe (Claude Code, Cursor, Codex) ou de lancer `kuate dev`.
+Pipeline complet K → U → A → T → E avec suivi de phase : `docs/specs.md`, `docs/backlog.md`, `docs/architecture.md`, code dans le projet (l'IA planifie les tâches, les agents les exécutent, sans revue par tâche : elle appartient à `kuate phase T`), puis `docs/evaluation.md`. Il démarre à la première phase à faire ou périmée, ignore les phases sautées ou validées via `kuate cycle`, et propose d'exporter vers un outil externe (Claude Code, Cursor, Codex) ou de lancer `kuate dev`.
 
 ```bash
 kuate projet                # reprend là où le projet en est
@@ -311,6 +315,8 @@ kuate phase T   # Transformer — génération de code dans le projet
 ```
 
 Boucle : choisir l'agent → décrire la tâche → réponse IA streamée → sauvegarder les fichiers générés → note mémoire → continuer ou passer à la phase suivante.
+
+`kuate phase T` propose en plus de planifier les tâches à partir du contexte, puis de les développer en mode autonome ou supervisé : chaque réponse de plus de 100 caractères passe une revue technique par IA, avec au plus une correction automatique qui reçoit les remarques de la revue. Les fichiers sont écrits avant la revue. Limites : seuls les 6000 premiers caractères de la réponse sont relus, une revue illisible vaut approbation, et une tâche encore refusée après la correction est tout de même comptée comme terminée.
 
 #### `kuate run`
 
@@ -375,6 +381,8 @@ kuate build --target copilot    # .github/copilot-instructions.md
 kuate build --target pack       # pack partageable
 ```
 
+Pour `claude`, `cursor` et `copilot`, seul le [bloc KUATE](#ce-que-kuate-écrit-dans-votre-projet) du fichier est remplacé ; les autres cibles réécrivent leur fichier en entier (après sauvegarde).
+
 ---
 
 ## Les 23 agents
@@ -438,6 +446,20 @@ kuate build --target pack       # pack partageable
 
 ---
 
+## Ce que KUATE écrit dans votre projet
+
+**Votre texte est conservé dans les fichiers d'instructions partagés.** `kuate spec export`, `kuate build` et l'export vers un outil externe de `kuate projet` partagent le même bloc, entre les lignes `<!-- kuate:start -->` et `<!-- kuate:end -->`, dans `CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md` et `.cursorrules`. Seul ce bloc est remplacé : le dernier export l'emporte.
+
+- Un fichier sans ces marqueurs, y compris un export d'une ancienne version de KUATE, garde tout son contenu et reçoit le bloc à la fin (supprimez alors l'ancien texte à la main).
+- Un fichier qui n'est pas en UTF-8 (UTF-16, ANSI) est laissé intact et la commande le signale.
+- Les fichiers propres à KUATE (par exemple `.cursor/rules/kuate.mdc`, `docs/IMPLEMENT.md`, `docs/stories/`) sont réécrits en entier.
+
+**Sauvegardes.** Avant de remplacer un fichier de votre projet par une proposition de l'IA ou par un export, KUATE copie l'ancienne version dans `.kuate/backups/` (ignoré par git). Ses fichiers de travail (rapport `docs/analysis.md`, état et mémoire dans `.kuate/`) sont mis à jour directement.
+
+**Limites à l'écriture par l'IA.** Un fichier proposé par l'IA est refusé s'il sort du projet (chemin absolu, `..`, lien qui mène ailleurs), s'il vise `.git/`, `.kuate/` ou `.claude/`, ou s'il porte un nom invalide sous Windows. Tout le reste du projet lui reste ouvert, y compris `package.json` ou `.env` : la sauvegarde permet de revenir en arrière. Dans `CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md` et `.cursorrules`, la proposition de l'IA va dans le bloc KUATE : le reste du fichier est conservé. Relisez ces fichiers avant `kuate dev`, qui installe les dépendances et lance les tests.
+
+---
+
 ## Structure générée dans le projet
 
 ```
@@ -452,6 +474,7 @@ KUATE.md                       Contexte maître à partager avec une IA
 |   |-- business.md            Contexte métier et parties prenantes
 |   |-- constraints.md         Contraintes non négociables
 |   `-- glossary.md            Termes spécifiques au projet
+|-- snapshots/                 Documents amont vus par chaque phase K, U, A (péremption par contenu)
 `-- backups/                   Anciennes versions des fichiers remplacés (horodatées)
 docs/                          Paquet de specs (voir kuate spec)
 |-- constitution.md            Principes, stack, conventions, drapeaux données/API

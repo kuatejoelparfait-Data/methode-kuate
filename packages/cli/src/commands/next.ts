@@ -3,6 +3,7 @@ import fs from 'fs-extra'
 import chalk from 'chalk'
 import * as p from '@clack/prompts'
 import {
+  readSpecFiles,
   isKuateProject,
   readConfig,
   readGlobalAiConfig,
@@ -12,10 +13,8 @@ import {
   formatHistory,
   fallbackSuggestions,
   recordHistory,
-  backupFile,
   generateNextSuggestions,
   runAgent,
-  detectFilesInOutput,
   PROVIDER_LABELS,
 } from '@methode-kuate/core'
 import { AGENTS_DEV } from '@methode-kuate/agents-dev'
@@ -24,6 +23,7 @@ import { AGENTS_CONTENT } from '@methode-kuate/agents-content'
 import { AGENTS_EDUCATION } from '@methode-kuate/agents-education'
 import type { AgentDefinition } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
+import { existingTargets, saveProposed, detectReported, recordSnapshots } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import { renderTracker } from '../utils/cycle-view.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
@@ -273,6 +273,7 @@ export async function nextCommand(cwd: string, aiOpts: AiSelectOptions = {}): Pr
     console.log()
 
     let result
+    const seen = await readSpecFiles(cwd)
     try {
       result = await runAgent({
         agentId,
@@ -300,14 +301,14 @@ export async function nextCommand(cwd: string, aiOpts: AiSelectOptions = {}): Pr
     })
 
     // Fichiers détectés
-    const files = detectFilesInOutput(result.content)
+    const files = detectReported(result.content)
     if (files.length > 0) {
       console.log(chalk.bold(`  ${files.length} fichier(s) généré(s) :`))
       for (const f of files) {
         console.log(`    ${chalk.cyan(f.filename)}`)
       }
       console.log()
-      const existing = files.filter(f => fs.existsSync(path.join(cwd, f.filename)))
+      const existing = existingTargets(cwd, files)
       if (existing.length > 0) {
         console.log(chalk.yellow(`  ${existing.length} fichier(s) existant(s) seront remplacés (ancienne version sauvegardée dans .kuate/backups) :`))
         for (const f of existing) console.log(chalk.dim(`    ${f.filename}`))
@@ -318,13 +319,9 @@ export async function nextCommand(cwd: string, aiOpts: AiSelectOptions = {}): Pr
         initialValue: true,
       })
       if (!p.isCancel(saveFiles) && saveFiles) {
-        for (const f of files) {
-          const filePath = path.join(cwd, f.filename)
-          await backupFile(cwd, f.filename)
-          await fs.ensureDir(path.dirname(filePath))
-          await fs.writeFile(filePath, f.content, 'utf-8')
-          console.log(`    ${chalk.green('✓')} ${f.filename}`)
-        }
+        const agentPhase = installedAgents.find(a => a.id === agentId)?.phase
+        const regenerated = (['K', 'U', 'A'] as const).filter(s => s === agentPhase)
+        await recordSnapshots(cwd, await saveProposed(cwd, files), result.content, seen, regenerated)
         console.log()
       }
     }
@@ -371,9 +368,9 @@ export async function nextCommand(cwd: string, aiOpts: AiSelectOptions = {}): Pr
           cycleNow.extra,
         ))
         reSpin.stop(chalk.green(`${suggestions.length} nouvelles suggestions`))
-      } catch {
+      } catch (err) {
         suggestions = suggestions.length > 0 ? suggestions : fallbackSuggestions(cycleNow.status, agentInputs)
-        reSpin.stop(chalk.yellow('Suggestions IA non régénérées — conservation des précédentes ou de secours'))
+        reSpin.stop(chalk.yellow(`Suggestions IA non régénérées (${(err as Error).message}) — conservation des précédentes ou de secours`))
       }
       console.log()
     }

@@ -3,13 +3,14 @@ import fs from 'fs-extra'
 import chalk from 'chalk'
 import * as p from '@clack/prompts'
 import {
+  readSpecFiles,
   isKuateProject,
   readConfig,
   readGlobalAiConfig,
   runAgent,
-  detectFilesInOutput,
 } from '@methode-kuate/core'
 import { initI18n } from '../i18n/index.js'
+import { saveProposed, detectReported, recordSnapshots } from '../utils/save.js'
 import { resolveAiConfig } from '../utils/ai-select.js'
 import type { AiSelectOptions } from '../utils/ai-select.js'
 
@@ -33,6 +34,7 @@ export async function runCommand(cwd: string, agentId: string, task: string, aiO
   console.log()
 
   let result
+  const seen = await readSpecFiles(cwd)
   try {
     result = await runAgent({
       agentId,
@@ -52,7 +54,7 @@ export async function runCommand(cwd: string, agentId: string, task: string, aiO
   console.log()
 
   // Détecter les fichiers dans la réponse
-  const files = detectFilesInOutput(result.content)
+  const files = detectReported(result.content)
 
   if (files.length > 0) {
     console.log(chalk.bold.hex('#FF8C00')(`  ${files.length} fichier(s) détecté(s) dans la réponse :`))
@@ -67,17 +69,10 @@ export async function runCommand(cwd: string, agentId: string, task: string, aiO
     })
 
     if (!p.isCancel(saveAll) && saveAll) {
-      let saved = 0
-      for (const f of files) {
-        const filePath = path.join(cwd, f.filename)
-        const dir = path.dirname(filePath)
-        await fs.ensureDir(dir)
-        await fs.writeFile(filePath, f.content, 'utf-8')
-        console.log(`    ${chalk.green('✓')} ${f.filename}`)
-        saved++
-      }
+      const saved = await saveProposed(cwd, files)
+      await recordSnapshots(cwd, saved, result.content, seen)
       console.log()
-      p.log.success(chalk.green(`${saved} fichier(s) sauvegardé(s) dans le projet`))
+      if (saved.length > 0) p.log.success(chalk.green(`${saved.length} fichier(s) sauvegardé(s) dans le projet`))
     }
   }
 
