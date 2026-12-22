@@ -78,6 +78,71 @@ Avant de passer à l'étape suivante, posez-vous la question :
 | Changement | Les phases suivantes sont-elles à jour ? | `kuate cycle` montre les phases périmées |
 | Sécurité | Une erreur de l'IA a-t-elle écrasé un de vos fichiers ? | Chaque fichier remplacé est copié dans `.kuate/backups/` |
 
+## La clé API : où l'ajouter, pourquoi, où elle agit
+
+**Pourquoi c'est indispensable.** Les « assistants » de KUATE ne sont que des fiches de consignes (dans `.kuate/agents/`). Ce qui écrit vraiment les documents, c'est un **service d'IA** (Claude d'Anthropic, ou GPT d'OpenAI). La **clé API** est ce qui prouve à ce service que c'est vous qui demandez, et qui sur votre compte facture l'usage. Sans clé, KUATE peut vous montrer l'état du projet, mais il ne peut rien écrire.
+
+### Schéma 3 : le chemin de la clé
+
+```mermaid
+flowchart TD
+    VOUS["Vous"] -- "kuate config ai<br/>une seule fois" --> FICHIER["Fichier sur votre ordinateur<br/>dossier personnel, .kuate/global.json<br/>hors de votre projet"]
+
+    subgraph AVEC["Commandes qui utilisent l'IA : elles lisent la clé"]
+        direction TB
+        S["kuate spec<br/>écrit K, U, A"]
+        N["kuate next, run, phase<br/>un assistant, une tâche"]
+        P["kuate projet, dev<br/>pipeline et code"]
+        I["kuate init<br/>contexte, choix des agents"]
+    end
+
+    FICHIER --> AVEC
+    AVEC -- "votre demande et les documents du projet" --> SERVICE["Service d'IA<br/>Anthropic ou OpenAI"]
+    SERVICE -- "texte de la réponse" --> AVEC
+    AVEC -- "écrit les fichiers" --> PROJET["Votre projet<br/>docs/ et .kuate/"]
+
+    SANS["Sans clé, sans IA<br/>kuate spec analyze, spec export,<br/>cycle, doctor, memory, build, conseil"] -.-> PROJET
+```
+
+Lecture du schéma : la clé reste **sur votre ordinateur**, dans un fichier à part, jamais dans le projet. Seules les commandes de la zone du milieu l'utilisent : elles envoient votre demande et le contenu utile du projet au service d'IA, reçoivent du texte, et KUATE l'écrit dans `docs/` et `.kuate/`. Le contrôle de complétude, l'export et l'état du cycle n'utilisent pas d'IA : ils marchent sans clé et ne coûtent rien.
+
+### Où l'ajouter
+
+| Façon | Commande | Quand |
+|---|---|---|
+| **Recommandée** | `kuate config ai` | Menu pour ajouter, modifier, tester ou supprimer une clé, et changer de fournisseur ou de modèle |
+| Pendant l'init | `kuate init`, étape 5 sur 6 | Si vous n'avez pas encore de clé |
+| Variable d'environnement | `ANTHROPIC_API_KEY` ou `OPENAI_API_KEY` | Pour un script ou un poste partagé |
+
+La clé enregistrée par `kuate config ai` passe **avant** la variable d'environnement. Pour obtenir une clé, créez-la sur le site de votre fournisseur (console Anthropic ou plateforme OpenAI) : c'est un compte à part, avec facturation à l'usage.
+
+Vérifiez que tout est en place :
+
+```bash
+kuate config show
+```
+
+Vous voyez le fournisseur actif et la clé **masquée** (par exemple `sk-ant-…a1b2`). `kuate config ai` permet aussi de **tester** la clé par un vrai appel avant de l'enregistrer.
+
+### Choisir le fournisseur avant de lancer
+
+Vous pouvez changer de fournisseur ou de modèle pour une seule exécution, sans toucher à votre configuration :
+
+```bash
+kuate spec --choose-ai
+```
+```bash
+kuate next --provider openai --model gpt-4o-mini
+```
+
+### Règles de prudence
+
+- **Ne collez jamais votre clé** dans un message, un fichier du projet ou un dépôt Git. Quiconque la possède dépense votre argent.
+- Chaque commande de la zone « avec IA » **consomme des crédits**. Pour apprendre, prenez un modèle économique (Claude Haiku, GPT-4o mini).
+- Si une clé a fuité, supprimez-la sur le site du fournisseur, puis ajoutez-en une nouvelle avec `kuate config ai`.
+
+> Ne pas confondre : la **clé API de l'IA** (ce paragraphe) et l'**API de votre application** (la question « Le projet expose-t-il une API ? » posée par `kuate spec`). La seconde décrit l'application que vous construisez ; la première sert uniquement à faire fonctionner KUATE.
+
 ## Un exemple complet en 10 commandes
 
 Le cas : une graphiste freelance veut une application de factures. On part d'un dossier vide.
