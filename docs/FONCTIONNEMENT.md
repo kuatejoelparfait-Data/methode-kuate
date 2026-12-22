@@ -69,4 +69,3 @@ Quand des documents existent déjà, choisissez **réviser** : vos réponses et 
 - Un changement amont est détecté par le contenu des documents (copies dans `.kuate/snapshots/`) : `kuate spec` révise alors la phase périmée en lui transmettant les documents amont actuels et ce qui a changé. Sur un projet créé avant cette règle, la date des fichiers sert de repli.
 - Après tout changement, relancez `kuate spec export`. Les fiches `docs/stories/` sont sauvegardées dans `.kuate/backups/` avant d'être réécrites, et celles des tâches supprimées sont retirées. Vos annotations dans une fiche sont donc réécrites : reprenez-les depuis la sauvegarde.
 - Les phases marquées « validée » ou « sautée » dans `kuate cycle` ne sont jamais révisées d'office.
-- Ces limites décrivent le comportement après la PR 8 (lot 1) : à merger avant celle-ci.
