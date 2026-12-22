@@ -11,6 +11,7 @@ Licence : CC BY-NC-ND 4.0 — Usage personnel, partage autorisé, modifications 
 Version : 1.3.0
 
 **→ [Tutoriel débutant : votre premier projet de A à Z](docs/TUTORIEL-DEBUTANT.md)** (45 min, cas d'usage guidé)  
+**→ [Comment ça fonctionne, en schémas](docs/FONCTIONNEMENT.md)**  
 **→ [Tutoriel complet — toutes les commandes](docs/TUTORIEL.md)**  
 **→ [Scénario concret : LexiFlow SaaS de A à Z](docs/SCENARIO.md)**  
 **→ [Tutoriels par phase](docs/tutoriels/README.md)** · **[Référence complète](docs/REFERENCE-COMPLETE.md)**
